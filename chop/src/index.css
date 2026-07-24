@@ -122,6 +122,85 @@
     @apply h-[180px] w-[180px] max-w-full object-contain;
   }
 
+  .trip-activity-ticker {
+    position: relative;
+    min-height: 2.25rem;
+    margin-inline: -1rem;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 7%, #000 90%, transparent);
+    mask-image: linear-gradient(to right, transparent, #000 7%, #000 90%, transparent);
+  }
+
+  .trip-activity-ticker-track {
+    display: flex;
+    width: max-content;
+    animation: trip-activity-ticker-scroll 72s linear infinite;
+    will-change: transform;
+  }
+
+  .trip-activity-ticker-track[data-paused="true"] {
+    animation-play-state: paused;
+  }
+
+  .trip-activity-ticker::after {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 3.25rem;
+    content: "";
+    pointer-events: none;
+    background: linear-gradient(
+      to right,
+      hsl(var(--card) / 0%),
+      hsl(var(--card)) 42%
+    );
+  }
+
+  .trip-activity-ticker-sequence {
+    display: flex;
+    flex: none;
+    gap: 0.5rem;
+    padding-right: 0.5rem;
+  }
+
+  .trip-activity-ticker-pause {
+    position: absolute;
+    z-index: 2;
+    top: 50%;
+    right: 0.5rem;
+    display: inline-flex;
+    width: 2rem;
+    height: 2rem;
+    transform: translateY(-50%);
+    align-items: center;
+    justify-content: center;
+    border: 1px solid hsl(var(--border));
+    border-radius: 9999px;
+    background: hsl(var(--card) / 92%);
+    color: hsl(var(--muted-foreground));
+    backdrop-filter: blur(4px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease-out, color 150ms ease-out;
+  }
+
+  .trip-activity-ticker:hover .trip-activity-ticker-pause,
+  .trip-activity-ticker:focus-within .trip-activity-ticker-pause {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .trip-activity-ticker-pause:hover {
+    color: hsl(var(--foreground));
+  }
+
+  .trip-activity-ticker-pause:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px hsl(var(--ring)), 0 0 0 4px hsl(var(--background));
+  }
+
   .trip-tab-enter {
     animation: trip-tab-enter-forward 200ms cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -374,6 +453,26 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .trip-activity-ticker {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .trip-activity-ticker-track {
+    animation: none;
+  }
+
+  .trip-activity-ticker-sequence[aria-hidden="true"] {
+    display: none;
+  }
+
+  .trip-activity-ticker-pause {
+    display: none;
+  }
+}
+
 @keyframes trip-tab-enter-forward {
   from {
     opacity: 0;
@@ -383,6 +482,12 @@
   to {
     opacity: 1;
     transform: translateX(0);
+  }
+}
+
+@keyframes trip-activity-ticker-scroll {
+  to {
+    transform: translateX(-50%);
   }
 }
 

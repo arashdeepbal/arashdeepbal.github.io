@@ -504,6 +504,7 @@ export default function Index() {
               {eventId && navSection === "summary" && (
                 <div className="space-y-6">
                   <BillSummary
+                    tripName={eventName}
                     billItems={billItems}
                     people={people}
                     settlements={settlements}
@@ -550,8 +551,14 @@ export default function Index() {
                 <MoreTabPanel
                   eventId={eventId}
                   tripName={eventName}
+                  people={people}
+                  billItems={billItems}
+                  settlements={settlements}
                   onEditTrip={() => setTripEditSheetOpen(true)}
                   onExitTrip={() => navigate("/")}
+                  onShowParticipants={() => handleNavSectionChange("participants")}
+                  onShowHistory={() => handleNavSectionChange("history")}
+                  onShowSummary={() => handleNavSectionChange("summary")}
                 />
               )}
             </div>

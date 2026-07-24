@@ -27,3 +27,42 @@ export async function shareTrip({
   await copyText(tripUrl);
   return "copied";
 }
+
+export function getSettlementRequestMessage({
+  fromPersonName,
+  toPersonName,
+  formattedAmount,
+  tripName,
+}: {
+  fromPersonName: string;
+  toPersonName: string;
+  formattedAmount: string;
+  tripName: string;
+}) {
+  const tripLabel = tripName.trim()
+    ? `“${tripName.trim()}”`
+    : "this trip";
+  return `Hi ${fromPersonName} — please send ${toPersonName} ${formattedAmount} for ${tripLabel}. You can find the trip’s bills in ChopChop!`;
+}
+
+export async function shareSettlementRequest({
+  message,
+}: {
+  message: string;
+}): Promise<"shared" | "copied" | "cancelled"> {
+  if (typeof navigator.share === "function") {
+    try {
+      await navigator.share({
+        text: message,
+      });
+      return "shared";
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return "cancelled";
+      }
+    }
+  }
+
+  await copyText(message);
+  return "copied";
+}

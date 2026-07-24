@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmBottomSheet } from "@/components/ConfirmBottomSheet";
@@ -15,8 +15,13 @@ import { ParticipantIdentity } from "@/components/ParticipantIdentity";
 import { SectionHeading } from "@/components/section-heading";
 import { IllustratedState } from "@/components/IllustratedState";
 import { ThemeImage } from "@/components/theme-image";
+import {
+  getSettlementRequestMessage,
+  shareSettlementRequest,
+} from "@/lib/share-trip";
 
 interface BillSummaryProps {
+  tripName: string;
   billItems: BillItem[];
   people: Person[];
   settlements: IndividualSettlement[];
@@ -32,6 +37,7 @@ interface BillSummaryProps {
 }
 
 export default function BillSummary({
+  tripName,
   billItems,
   people,
   settlements,
@@ -67,6 +73,33 @@ export default function BillSummary({
 
   const getPersonById = (id: string) => {
     return people.find(p => p.id === id);
+  };
+  const handleShareSettlementRequest = async (
+    fromPersonId: string,
+    toPersonId: string,
+    currency: string,
+    amount: number,
+  ) => {
+    const fromPersonName = getPersonById(fromPersonId)?.name ?? REMOVED_PARTICIPANT_LABEL;
+    const toPersonName = getPersonById(toPersonId)?.name ?? REMOVED_PARTICIPANT_LABEL;
+    const message = getSettlementRequestMessage({
+      fromPersonName,
+      toPersonName,
+      formattedAmount: `${currency}${formatCurrencyAmount(amount, currency)}`,
+      tripName,
+    });
+    try {
+      const result = await shareSettlementRequest({ message });
+      if (result === "copied") {
+        toast.success("Settlement request copied", {
+          id: "share-settlement-request",
+        });
+      }
+    } catch {
+      toast.error("Couldn’t share this settlement request", {
+        id: "share-settlement-request",
+      });
+    }
   };
   const handleIndividualSettle = async (fromPersonId: string, toPersonId: string, currency: string, amount: number) => {
     const settleKey = `${fromPersonId}-${toPersonId}-${currency}`;
@@ -195,22 +228,41 @@ export default function BillSummary({
                             >
                               {amount.currency} {formatCurrencyAmount(amount.amount, amount.currency)}
                             </div>
-                            <Button
-                              onClick={() =>
-                                setSettlementToConfirm({
-                                  fromPersonId: split.fromPerson,
-                                  toPersonId: split.toPerson,
-                                  currency: amount.currency,
-                                  amount: amount.amount,
-                                })
-                              }
-                              disabled={isSettling}
-                              size="sm"
-                              className="shrink-0 gap-1.5"
-                            >
-                              <IconSettleCheck className="size-4" />
-                              {isSettling ? "Settling..." : "Settle"}
-                            </Button>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="gap-1.5"
+                                onClick={() =>
+                                  void handleShareSettlementRequest(
+                                    split.fromPerson,
+                                    split.toPerson,
+                                    amount.currency,
+                                    amount.amount,
+                                  )
+                                }
+                              >
+                                <Share2 className="size-4" aria-hidden />
+                                Share
+                              </Button>
+                              <Button
+                                onClick={() =>
+                                  setSettlementToConfirm({
+                                    fromPersonId: split.fromPerson,
+                                    toPersonId: split.toPerson,
+                                    currency: amount.currency,
+                                    amount: amount.amount,
+                                  })
+                                }
+                                disabled={isSettling}
+                                size="sm"
+                                className="gap-1.5"
+                              >
+                                <IconSettleCheck className="size-4" />
+                                {isSettling ? "Settling..." : "Settle"}
+                              </Button>
+                            </div>
                           </div>
                         );
                       })}

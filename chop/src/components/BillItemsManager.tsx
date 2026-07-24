@@ -783,6 +783,6 @@ export default function BillItemsManager({
               {renderBillActions("floating", !inlineActionsVisible)}
             </div>
           </TripFloatingActionBar>
-    </div>
+        </div>
   );
 }

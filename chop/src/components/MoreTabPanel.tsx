@@ -1,5 +1,5 @@
 import { IconCopy, IconEdit, IconSignOut } from "@/components/icons/app-icons";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   IconLightbulb,
   IconShare,
@@ -18,6 +18,10 @@ import { FeedbackIcon } from "@/components/FeedbackIcon";
 import { useTransientFeedback } from "@/hooks/use-transient-feedback";
 import { THEME_MODES, type ThemeMode } from "@/lib/theme";
 import { useThemeMode } from "@/hooks/use-theme-mode";
+import { TripActivityTicker } from "@/components/TripActivityTicker";
+import { calculateDebtGroups } from "@/lib/calculate-debt-groups";
+import type { BillItem, Person } from "@/types";
+import type { IndividualSettlement } from "@/services/database";
 
 const moreMenuListItemClass = cn(
   "-mx-3 h-auto min-h-14 w-[calc(100%+1.5rem)] justify-start gap-3 rounded-lg border-0 shadow-none",
@@ -29,20 +33,40 @@ const moreMenuListItemClass = cn(
 interface MoreTabPanelProps {
   eventId: string;
   tripName: string;
+  people: Person[];
+  billItems: BillItem[];
+  settlements: IndividualSettlement[];
   onEditTrip: () => void;
   onExitTrip: () => void;
+  onShowParticipants: () => void;
+  onShowHistory: () => void;
+  onShowSummary: () => void;
 }
 
 export default function MoreTabPanel({
   eventId,
   tripName,
+  people,
+  billItems,
+  settlements,
   onEditTrip,
   onExitTrip,
+  onShowParticipants,
+  onShowHistory,
+  onShowSummary,
 }: MoreTabPanelProps) {
   const { mode, setMode } = useThemeMode();
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const copyFeedback = useTransientFeedback();
   const shareFeedback = useTransientFeedback();
+  const pendingPaymentCount = useMemo(
+    () =>
+      calculateDebtGroups({ billItems, people, settlements }).reduce(
+        (count, group) => count + group.amounts.length,
+        0,
+      ),
+    [billItems, people, settlements],
+  );
   const tripUrl = new URL(
     `bill/${eventId}`,
     `${window.location.origin}${import.meta.env.BASE_URL}`,
@@ -100,6 +124,15 @@ export default function MoreTabPanel({
           </div>
         </div>
       </Card>
+
+      <TripActivityTicker
+        people={people}
+        expenseCount={billItems.length}
+        pendingPaymentCount={pendingPaymentCount}
+        onShowParticipants={onShowParticipants}
+        onShowHistory={onShowHistory}
+        onShowSummary={onShowSummary}
+      />
 
       <section className="space-y-2" aria-labelledby="more-actions-heading">
         <SectionHeading id="more-actions-heading">
