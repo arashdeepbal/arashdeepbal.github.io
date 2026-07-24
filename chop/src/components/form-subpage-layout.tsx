@@ -22,9 +22,10 @@ export interface FormSubpageHeaderProps {
   titleElement?: "h1" | "h2";
   /**
    * `default`: Back control above title (full-page flows).
+   * `compact-back`: sticky, icon-only back control beside the title.
    * `title-close`: title and close icon on one row (bottom sheets / modals).
    */
-  variant?: "default" | "title-close";
+  variant?: "default" | "compact-back" | "title-close";
   /**
    * When `variant` is `title-close`, render the full-bleed hairline under the title row.
    * Set `false` for compact confirm sheets (title → description with no rule).
@@ -98,6 +99,35 @@ export function FormSubpageHeader({
         {showTitleDivider ? (
           <div className="h-px w-full shrink-0 bg-border" aria-hidden />
         ) : null}
+      </header>
+    );
+  }
+
+  if (variant === "compact-back") {
+    return (
+      <header
+        className={cn(
+          "sticky top-0 z-40 -mx-4 -mt-8 mb-6 flex w-[calc(100%+2rem)] items-center gap-1 border-b border-border bg-card/92 px-4 pb-2.5 pt-[calc(0.5rem+var(--safe-area-top))] backdrop-blur supports-[backdrop-filter]:bg-card/80",
+          className,
+        )}
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="-ml-2 h-10 w-10 shrink-0 text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={onBack}
+          disabled={backDisabled}
+          aria-label="Back"
+        >
+          <IconBack className="h-5 w-5" aria-hidden />
+        </Button>
+        <Heading
+          className="min-w-0 truncate text-xl font-semibold leading-7 tracking-tight text-foreground"
+          aria-hidden={titleAriaHidden || undefined}
+        >
+          {title}
+        </Heading>
       </header>
     );
   }

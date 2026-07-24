@@ -19,8 +19,18 @@ interface CurrencyBottomSheetProps {
   value: string;
   onValueChange: (value: string) => void;
   label: string;
+  hideLabel?: boolean;
   /** Stored `value` fields from bill line items, first-seen order (may include unknown codes). */
   usedCurrencyValues?: string[];
+  /** Limits selection to these stored currency values when a screen has a fixed set. */
+  availableCurrencyValues?: string[];
+  /** Optional non-currency choice shown above the trip currencies. */
+  emptyOption?: {
+    value: string;
+    label: string;
+    description?: string;
+    emoji?: string;
+  };
 }
 
 function CurrencyRow({
@@ -59,7 +69,10 @@ export function CurrencyBottomSheet({
   value,
   onValueChange,
   label,
+  hideLabel = false,
   usedCurrencyValues = [],
+  availableCurrencyValues,
+  emptyOption,
 }: CurrencyBottomSheetProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -79,10 +92,20 @@ export function CurrencyBottomSheet({
     return list;
   }, [usedCurrencyValues]);
 
+  const selectableCurrencies = useMemo(
+    () =>
+      availableCurrencyValues
+        ? availableCurrencyValues
+            .map((value) => getCurrencyByValue(value))
+            .filter((currency): currency is BillCurrency => Boolean(currency))
+        : BILL_CURRENCIES,
+    [availableCurrencyValues],
+  );
+
   const allExceptUsed = useMemo(() => {
     const used = new Set(usedInTrip.map((c) => c.value));
-    return BILL_CURRENCIES.filter((c) => !used.has(c.value));
-  }, [usedInTrip]);
+    return selectableCurrencies.filter((c) => !used.has(c.value));
+  }, [selectableCurrencies, usedInTrip]);
 
   const { usedFiltered, otherFiltered } = useMemo(() => {
     const u = usedInTrip.filter((c) => currencyMatchesQuery(c, search));
@@ -109,8 +132,8 @@ export function CurrencyBottomSheet({
   };
 
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
+    <div className={hideLabel ? undefined : "space-y-2"}>
+      {!hideLabel ? <Label htmlFor={id}>{label}</Label> : null}
       <Button
         id={id}
         type="button"
@@ -119,6 +142,7 @@ export function CurrencyBottomSheet({
         onClick={() => setOpen(true)}
         aria-expanded={open}
         aria-haspopup="dialog"
+        aria-label={hideLabel ? label : undefined}
       >
         <span className="flex min-w-0 flex-1 items-center gap-3">
           {current ? (
@@ -136,7 +160,16 @@ export function CurrencyBottomSheet({
               </span>
             </>
           ) : (
-            <span className="text-muted-foreground">{value || "Select currency"}</span>
+            <>
+              {emptyOption?.value === value && emptyOption.emoji ? (
+                <span className="shrink-0 text-2xl leading-none" aria-hidden>
+                  {emptyOption.emoji}
+                </span>
+              ) : null}
+              <span className="text-muted-foreground">
+                {emptyOption?.value === value ? emptyOption.label : value || "Select currency"}
+              </span>
+            </>
           )}
         </span>
         <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
@@ -168,6 +201,34 @@ export function CurrencyBottomSheet({
           </div>
         }
       >
+            {emptyOption ? (
+              <button
+                type="button"
+                className={cn(
+                  "motion-press flex w-full items-center justify-between gap-4 border-b border-border px-4 py-4 text-left transition-colors hover:bg-muted/50",
+                  value === emptyOption.value && "bg-primary/5",
+                )}
+                onClick={() => {
+                  onValueChange(emptyOption.value);
+                  handleOpenChange(false);
+                }}
+              >
+                {emptyOption.emoji ? (
+                  <span className="shrink-0 text-2xl leading-none" aria-hidden>
+                    {emptyOption.emoji}
+                  </span>
+                ) : null}
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-semibold text-foreground">{emptyOption.label}</span>
+                  {emptyOption.description ? (
+                    <span className="mt-0.5 block text-sm text-muted-foreground">{emptyOption.description}</span>
+                  ) : null}
+                </span>
+                {value === emptyOption.value ? (
+                  <span className="text-sm font-medium text-primary">Selected</span>
+                ) : null}
+              </button>
+            ) : null}
             {noResults && (
               <p className="px-4 py-8 text-center text-sm text-muted-foreground">No matching currencies</p>
             )}

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmBottomSheet } from "@/components/ConfirmBottomSheet";
 import { IconSettleCheck } from "@/components/icons/settle-check-icon";
+import { IconWarningTriangle } from "@/components/icons/more-action-icons";
 import { BillItem, Person } from "@/types";
 import { toast } from "@/lib/app-toast";
 import { IndividualSettlement } from "@/services/database";
@@ -19,9 +20,17 @@ import {
   getSettlementRequestMessage,
   shareSettlementRequest,
 } from "@/lib/share-trip";
+import {
+  getTripCurrencies,
+  isCurrencyConversionComplete,
+  type CurrencyConversionSettings,
+} from "@/lib/currency-conversion";
+import { getCurrencyByValue } from "@/lib/currencies";
 
 interface BillSummaryProps {
   tripName: string;
+  currencyConversion?: CurrencyConversionSettings | null;
+  onOpenCurrencyConversion: () => void;
   billItems: BillItem[];
   people: Person[];
   settlements: IndividualSettlement[];
@@ -38,6 +47,8 @@ interface BillSummaryProps {
 
 export default function BillSummary({
   tripName,
+  currencyConversion,
+  onOpenCurrencyConversion,
   billItems,
   people,
   settlements,
@@ -52,9 +63,37 @@ export default function BillSummary({
     currency: string;
     amount: number;
   } | null>(null);
+  const tripCurrencies = useMemo(
+    () => getTripCurrencies(billItems, settlements),
+    [billItems, settlements],
+  );
+  const hasCompleteCurrencyConversion = isCurrencyConversionComplete(
+    currencyConversion,
+    tripCurrencies,
+  );
+  const settlementCurrencyLabel = currencyConversion
+    ? getCurrencyByValue(currencyConversion.baseCurrency)?.iso ?? currencyConversion.baseCurrency
+    : null;
+  const needsConversionSetup = Boolean(
+    currencyConversion && !hasCompleteCurrencyConversion && tripCurrencies.length > 1,
+  );
   const debtsByPersonPair = useMemo(
-    () => calculateDebtGroups({ billItems, people, settlements }),
-    [billItems, people, settlements],
+    () =>
+      calculateDebtGroups({
+        billItems,
+        people,
+        settlements,
+        currencyConversion: hasCompleteCurrencyConversion
+          ? currencyConversion
+          : null,
+      }),
+    [
+      billItems,
+      currencyConversion,
+      hasCompleteCurrencyConversion,
+      people,
+      settlements,
+    ],
   );
 
   const settlementsNewestFirst = useMemo(
@@ -168,6 +207,29 @@ export default function BillSummary({
 
   return (
     <div className="space-y-6">
+      {needsConversionSetup && settlementCurrencyLabel ? (
+        <section
+          className="flex items-center justify-between gap-3 rounded-lg border border-amber-400/45 bg-amber-50 px-3 py-2.5 text-sm text-amber-950 dark:border-amber-400/30 dark:bg-amber-950/30 dark:text-amber-100"
+          aria-label="Currency conversion needs setup"
+        >
+          <IconWarningTriangle className="size-5 shrink-0 text-amber-700 dark:text-amber-300" />
+          <p className="min-w-0 flex-1 leading-relaxed">
+            A new currency was added. Set up conversion to settle in {settlementCurrencyLabel}.
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-9 shrink-0 px-2 font-semibold text-amber-900 hover:bg-amber-100 hover:text-amber-950 dark:text-amber-100 dark:hover:bg-amber-900/60 dark:hover:text-amber-50"
+            onClick={onOpenCurrencyConversion}
+          >
+            Set up
+          </Button>
+        </section>
+      ) : hasCompleteCurrencyConversion && currencyConversion ? (
+        <p className="rounded-lg bg-muted/45 px-3 py-2 text-sm text-muted-foreground">
+          Settling in {settlementCurrencyLabel} using your group’s agreed rates.
+        </p>
+      ) : null}
       {debtsByPersonPair.length > 0 ? (
         <section
           className="space-y-3"

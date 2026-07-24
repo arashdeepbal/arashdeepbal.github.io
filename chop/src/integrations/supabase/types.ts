@@ -101,18 +101,21 @@ export type Database = {
       events: {
         Row: {
           created_at: string
+          currency_conversion: Json | null
           emoji: string | null
           id: string
           name: string
         }
         Insert: {
           created_at?: string
+          currency_conversion?: Json | null
           emoji?: string | null
           id: string
           name: string
         }
         Update: {
           created_at?: string
+          currency_conversion?: Json | null
           emoji?: string | null
           id?: string
           name?: string

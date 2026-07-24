@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BillItem, Person } from "@/types";
+import {
+  parseCurrencyConversion,
+  type CurrencyConversionSettings,
+} from "@/lib/currency-conversion";
 import { removeParticipantFromBillItem } from "@/lib/remove-participant-references";
 import {
   addIndividualSettlement,
@@ -16,6 +20,7 @@ import {
   removeParticipant,
   TripNotFoundError,
   updateBillItem,
+  updateEventCurrencyConversion,
   updateParticipant,
 } from "@/services/database";
 
@@ -27,6 +32,8 @@ export function useTripWorkspace(eventId: string | undefined) {
   const [billItems, setBillItems] = useState<BillItem[]>([]);
   const [settlements, setSettlements] = useState<IndividualSettlement[]>([]);
   const [eventName, setEventName] = useState("");
+  const [currencyConversion, setCurrencyConversion] =
+    useState<CurrencyConversionSettings | null>(null);
   const [loadStatus, setLoadStatus] = useState<TripLoadStatus>("loading");
   const [loadError, setLoadError] = useState<TripLoadError>(null);
   const requestVersionRef = useRef(0);
@@ -52,6 +59,7 @@ export function useTripWorkspace(eventId: string | undefined) {
 
       if (requestVersion !== requestVersionRef.current) return;
       setEventName(event.name);
+      setCurrencyConversion(parseCurrencyConversion(event.currency_conversion));
       setPeople(nextPeople);
       setBillItems(nextBillItems);
       setSettlements(nextSettlements);
@@ -163,6 +171,15 @@ export function useTripWorkspace(eventId: string | undefined) {
     [eventId],
   );
 
+  const updateCurrencyConversion = useCallback(
+    async (settings: CurrencyConversionSettings | null) => {
+      if (!eventId) throw new Error("Missing event");
+      await updateEventCurrencyConversion(eventId, settings);
+      setCurrencyConversion(settings);
+    },
+    [eventId],
+  );
+
   const settleDebt = useCallback(
     async (
       fromPersonId: string,
@@ -197,6 +214,7 @@ export function useTripWorkspace(eventId: string | undefined) {
     settlements,
     eventName,
     setEventName,
+    currencyConversion,
     loadStatus,
     loadError,
     reload: loadTrip,
@@ -207,6 +225,7 @@ export function useTripWorkspace(eventId: string | undefined) {
     deleteTrip,
     addBill,
     updateBill,
+    updateCurrencyConversion,
     removeBill,
     settleDebt,
     removeSettlement,

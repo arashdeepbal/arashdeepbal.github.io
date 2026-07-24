@@ -75,12 +75,14 @@ export function TripActivityTicker({
       emoji: getParticipantAnimalEmoji(person.avatarSeed),
       onClick: onShowParticipants,
     })),
-    {
-      id: "expenses",
-      label: `${expenseCount} ${expenseCount === 1 ? "expense" : "expenses"}`,
-      emoji: "🧾",
-      onClick: onShowHistory,
-    },
+    ...(expenseCount > 0
+      ? [{
+          id: "expenses",
+          label: `${expenseCount} ${expenseCount === 1 ? "expense" : "expenses"}`,
+          emoji: "🧾",
+          onClick: onShowHistory,
+        }]
+      : []),
     pendingPaymentCount > 0
       ? {
           id: "pending-payments",
@@ -90,7 +92,7 @@ export function TripActivityTicker({
         }
       : {
           id: "all-settled",
-          label: expenseCount > 0 ? "All settled!" : "No expenses yet",
+          label: expenseCount > 0 ? "All settled!" : "No expense added",
           emoji: expenseCount > 0 ? "🎉" : "🧾",
           onClick: onShowSummary,
         },

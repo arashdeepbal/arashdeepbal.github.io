@@ -1,6 +1,7 @@
 import { IconCopy, IconEdit, IconSignOut } from "@/components/icons/app-icons";
 import { useMemo, useState } from "react";
 import {
+  IconCurrencyConversion,
   IconLightbulb,
   IconShare,
   IconThinDropdown,
@@ -22,6 +23,12 @@ import { TripActivityTicker } from "@/components/TripActivityTicker";
 import { calculateDebtGroups } from "@/lib/calculate-debt-groups";
 import type { BillItem, Person } from "@/types";
 import type { IndividualSettlement } from "@/services/database";
+import {
+  getTripCurrencies,
+  isCurrencyConversionComplete,
+  type CurrencyConversionSettings,
+} from "@/lib/currency-conversion";
+import { getCurrencyByValue } from "@/lib/currencies";
 
 const moreMenuListItemClass = cn(
   "-mx-3 h-auto min-h-14 w-[calc(100%+1.5rem)] justify-start gap-3 rounded-lg border-0 shadow-none",
@@ -36,11 +43,13 @@ interface MoreTabPanelProps {
   people: Person[];
   billItems: BillItem[];
   settlements: IndividualSettlement[];
+  currencyConversion: CurrencyConversionSettings | null;
   onEditTrip: () => void;
   onExitTrip: () => void;
   onShowParticipants: () => void;
   onShowHistory: () => void;
   onShowSummary: () => void;
+  onOpenCurrencyConversion: () => void;
 }
 
 export default function MoreTabPanel({
@@ -49,24 +58,41 @@ export default function MoreTabPanel({
   people,
   billItems,
   settlements,
+  currencyConversion,
   onEditTrip,
   onExitTrip,
   onShowParticipants,
   onShowHistory,
   onShowSummary,
+  onOpenCurrencyConversion,
 }: MoreTabPanelProps) {
   const { mode, setMode } = useThemeMode();
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const copyFeedback = useTransientFeedback();
   const shareFeedback = useTransientFeedback();
+  const tripCurrencies = useMemo(
+    () => getTripCurrencies(billItems, settlements),
+    [billItems, settlements],
+  );
+  const hasCompleteCurrencyConversion = isCurrencyConversionComplete(
+    currencyConversion,
+    tripCurrencies,
+  );
   const pendingPaymentCount = useMemo(
     () =>
-      calculateDebtGroups({ billItems, people, settlements }).reduce(
+      calculateDebtGroups({
+        billItems,
+        people,
+        settlements,
+        currencyConversion: hasCompleteCurrencyConversion ? currencyConversion : null,
+      }).reduce(
         (count, group) => count + group.amounts.length,
         0,
       ),
-    [billItems, people, settlements],
+    [billItems, currencyConversion, hasCompleteCurrencyConversion, people, settlements],
   );
+  const keepCurrenciesLabel =
+    tripCurrencies.length === 2 ? "Keep both currencies" : "Keep all currencies";
   const tripUrl = new URL(
     `bill/${eventId}`,
     `${window.location.origin}${import.meta.env.BASE_URL}`,
@@ -152,6 +178,26 @@ export default function MoreTabPanel({
               <span className="text-foreground">Share trip</span>
             </Button>
           </li>
+          {tripCurrencies.length > 1 ? (
+            <li>
+              <Button
+                type="button"
+                variant="ghost"
+                className={cn(moreMenuListItemClass, "justify-between gap-4")}
+                onClick={onOpenCurrencyConversion}
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-3">
+                  <IconCurrencyConversion className="h-5 w-5 text-foreground" />
+                  <span className="text-foreground">Currency conversion</span>
+                </span>
+                <span className="shrink-0 text-base font-normal text-muted-foreground">
+                  {currencyConversion
+                    ? getCurrencyByValue(currencyConversion.baseCurrency)?.iso ?? currencyConversion.baseCurrency
+                    : keepCurrenciesLabel}
+                </span>
+              </Button>
+            </li>
+          ) : null}
           <li>
             <Button
               type="button"

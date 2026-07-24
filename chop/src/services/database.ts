@@ -80,6 +80,18 @@ export async function updateEvent(eventId: string, name: string) {
   if (error) throw error;
 }
 
+export async function updateEventCurrencyConversion(
+  eventId: string,
+  currencyConversion: Json | null,
+) {
+  const { error } = await supabase
+    .from("events")
+    .update({ currency_conversion: currencyConversion })
+    .eq("id", eventId);
+
+  if (error) throw error;
+}
+
 export async function deleteEvent(eventId: string) {
   const { error } = await supabase
     .from("events")

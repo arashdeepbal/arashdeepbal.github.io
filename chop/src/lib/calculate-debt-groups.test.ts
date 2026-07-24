@@ -40,6 +40,29 @@ describe("calculateDebtGroups", () => {
     ]);
   });
 
+  it("consolidates multi-currency debts into the agreed settlement currency", () => {
+    const debts = calculateDebtGroups({
+      people,
+      billItems: [bill({ amount: 30, currency: "USD" }), bill({ amount: 20, currency: "EUR" })],
+      settlements: [],
+      currencyConversion: {
+        baseCurrency: "USD",
+        ratesToBase: {
+          EUR: { sourceAmount: "1", baseAmount: "1.2" },
+        },
+        lockedAt: null,
+      },
+    });
+
+    expect(debts).toEqual([
+      {
+        fromPerson: "b",
+        toPerson: "a",
+        amounts: [{ currency: "USD", amount: 27 }],
+      },
+    ]);
+  });
+
   it("applies a partial settlement only to its matching currency", () => {
     const debts = calculateDebtGroups({
       people,

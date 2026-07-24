@@ -58,6 +58,7 @@ export default function Index() {
     settlements,
     eventName,
     setEventName,
+    currencyConversion,
     loadStatus,
     loadError,
     reload,
@@ -505,9 +506,13 @@ export default function Index() {
                 <div className="space-y-6">
                   <BillSummary
                     tripName={eventName}
+                    currencyConversion={currencyConversion}
                     billItems={billItems}
                     people={people}
                     settlements={settlements}
+                    onOpenCurrencyConversion={() =>
+                      navigate(`/bill/${eventId}/currency-conversion`)
+                    }
                     onSettleIndividual={handleSettleIndividual}
                     onRemoveSettlement={handleRemoveSettlement}
                     onDebtSplitsChange={setSummaryHasDebtEntries}
@@ -554,11 +559,15 @@ export default function Index() {
                   people={people}
                   billItems={billItems}
                   settlements={settlements}
+                  currencyConversion={currencyConversion}
                   onEditTrip={() => setTripEditSheetOpen(true)}
                   onExitTrip={() => navigate("/")}
                   onShowParticipants={() => handleNavSectionChange("participants")}
                   onShowHistory={() => handleNavSectionChange("history")}
                   onShowSummary={() => handleNavSectionChange("summary")}
+                  onOpenCurrencyConversion={() =>
+                    navigate(`/bill/${eventId}/currency-conversion`)
+                  }
                 />
               )}
             </div>

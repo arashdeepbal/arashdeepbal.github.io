@@ -138,6 +138,10 @@ The migrations enable Row Level Security but define public `FOR ALL` policies on
 
 Before treating this as a production app, add authentication and restrictive policies that authorize access per trip. Until then, use only disposable, non-sensitive data.
 
+### Personal-use decision
+
+This project intentionally accepts public database access for a small, trusted group of friends. Do not store sensitive personal or financial information, and revisit authentication plus restrictive policies before sharing it more broadly.
+
 ## Deployment
 
 This copy is configured for the portfolio site's `/chop/` subpath. From the portfolio repository root, run:

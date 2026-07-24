@@ -14,6 +14,7 @@ import {
 const Index = lazy(() => import("./pages/Index"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const Landing = lazy(() => import("./pages/Landing"));
+const CurrencyConversion = lazy(() => import("./pages/CurrencyConversion"));
 
 function BillEditRedirectToTrip() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -61,6 +62,7 @@ const App = () => (
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/bill/:eventId/edit" element={<BillEditRedirectToTrip />} />
+          <Route path="/bill/:eventId/currency-conversion" element={<CurrencyConversion />} />
           <Route path="/bill/:eventId" element={<Index />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

@@ -1,7 +1,7 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-interface IllustratedStateProps extends HTMLAttributes<HTMLElement> {
+interface IllustratedStateProps extends Omit<HTMLAttributes<HTMLElement>, "title"> {
   illustration?: ReactNode;
   title?: ReactNode;
   description?: ReactNode;

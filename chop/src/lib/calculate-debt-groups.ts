@@ -1,5 +1,9 @@
 import { amountsEqually, amountsFromWeights } from "@/lib/split-total-by-percents";
 import { getCurrencyFractionDigits } from "@/lib/format-amount";
+import {
+  convertTripBalancesToBase,
+  type CurrencyConversionSettings,
+} from "@/lib/currency-conversion";
 import type { BillItem, Person } from "@/types";
 
 interface SettlementRecord {
@@ -30,11 +34,25 @@ export function calculateDebtGroups({
   billItems,
   people,
   settlements,
+  currencyConversion,
 }: {
   billItems: BillItem[];
   people: Person[];
   settlements: SettlementRecord[];
+  currencyConversion?: CurrencyConversionSettings | null;
 }): DebtGroup[] {
+  if (currencyConversion) {
+    const converted = convertTripBalancesToBase({
+      billItems,
+      settlements,
+      settings: currencyConversion,
+    });
+    return calculateDebtGroups({
+      billItems: converted.billItems,
+      people,
+      settlements: converted.settlements,
+    });
+  }
   const balancesByCurrency = new Map<string, Map<string, Balance>>();
   const settledCurrencies = new Set(
     settlements.map((settlement) => settlement.currency),
