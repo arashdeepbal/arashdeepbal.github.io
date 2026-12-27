@@ -603,9 +603,15 @@ export default function BillItemsManager({
             {sharedWith.length === 1 ? "person" : "people"} splitting
           </InfoCallout>
           {dirty && !editingItem && (
-            <div className="flex justify-end">
-              <Button type="button" variant="ghost" size="sm" disabled={submitting} onClick={discardDraft}>Discard draft</Button>
-            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-12 w-full text-base"
+              disabled={submitting}
+              onClick={discardDraft}
+            >
+              Discard draft
+            </Button>
           )}
           {editingItem && draft.revision !== editingItem.revision && (
             <p role="status" className="text-sm text-destructive-action">

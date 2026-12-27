@@ -1,3 +1,5 @@
+import { usesTripInvites } from "@/lib/trip-access-mode";
+
 export async function copyText(value: string) {
   await navigator.clipboard.writeText(value);
 }
@@ -13,6 +15,33 @@ export function readTripInvite(value: string) {
   const fragment = text.includes("#") ? text.slice(text.indexOf("#") + 1) : null;
   const code = fragment ? new URLSearchParams(fragment).get("invite") : text;
   return code && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(code) ? code.toLowerCase() : null;
+}
+
+export function getTripCodeUrl(code: string, baseUrl: string) {
+  return new URL(`bill/${encodeURIComponent(code)}`, baseUrl).toString();
+}
+
+export function getTripAccessUrl(code: string, baseUrl: string) {
+  return usesTripInvites ? getTripInviteUrl(code, baseUrl) : getTripCodeUrl(code, baseUrl);
+}
+
+export function hasShareableTripCode(code: string) {
+  return usesTripInvites ? readTripInvite(code) !== null : /^\d{6}$/.test(code);
+}
+
+export function readTripCode(value: string, baseUrl: string) {
+  const text = value.trim();
+  if (/^\d{6}$/.test(text)) return text;
+  try {
+    const base = new URL("bill/", baseUrl);
+    const url = new URL(text, baseUrl);
+    if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) return null;
+    const id = decodeURIComponent(url.pathname.slice(base.pathname.length).replace(/\/$/, ""));
+    // Some trips predate six-digit IDs and can still be opened by link.
+    return /^[a-z0-9_-]+$/i.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function shareTrip({

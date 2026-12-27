@@ -6,6 +6,10 @@ import {
 } from "@/lib/currency-conversion";
 import type { BillItem, Person, PersonSplit, SplitMode } from "@/types";
 import { getLocalDateKey } from "@/lib/local-date-key";
+import { usesTripInvites } from "@/lib/trip-access-mode";
+import * as codeTrips from "./code-trip-database";
+
+export { TripAmountPrecisionError } from "./code-trip-database";
 
 export interface IndividualSettlement {
   id: string;
@@ -55,7 +59,7 @@ export interface TripSnapshot {
 
 export class TripNotFoundError extends Error {
   constructor() {
-    super("This device needs an invitation to open the trip.");
+    super(usesTripInvites ? "This device needs an invitation to open the trip." : "Trip not found.");
     this.name = "TripNotFoundError";
   }
 }
@@ -109,12 +113,14 @@ export function generateEventCode(): string {
 }
 
 export async function createEvent(eventId: string, name: string) {
+  if (!usesTripInvites) return codeTrips.createEvent(eventId, name);
   await ensureSession();
   const { error } = await supabase.rpc("chop_create_trip", { p_id: eventId, p_name: name });
   if (error) throw error;
 }
 
 export async function joinTrip(code: string) {
+  if (!usesTripInvites) return codeTrips.joinTrip(code);
   await ensureSession();
   const { data, error } = await supabase.rpc("chop_join_trip", { p_code: code });
   if (error) throw error;
@@ -122,6 +128,11 @@ export async function joinTrip(code: string) {
 }
 
 export async function getTripSnapshot(eventId: string): Promise<TripSnapshot> {
+  if (!usesTripInvites) {
+    const trip = await codeTrips.getTripSnapshot(eventId);
+    if (!trip) throw new TripNotFoundError();
+    return trip;
+  }
   await ensureSession();
   const { data, error } = await supabase.rpc("chop_get_trip", { p_id: eventId });
   if (error) throw error;
@@ -144,11 +155,13 @@ export async function getTripSnapshot(eventId: string): Promise<TripSnapshot> {
 }
 
 export async function updateEvent(eventId: string, name: string) {
+  if (!usesTripInvites) return codeTrips.updateEvent(eventId, name);
   const { error } = await supabase.rpc("chop_rename_trip", { p_id: eventId, p_name: name });
   if (error) throw error;
 }
 
 export async function savePeople(eventId: string, people: Person[], create: boolean) {
+  if (!usesTripInvites) return codeTrips.savePeople(eventId, people, create);
   const { error } = await supabase.rpc("chop_save_people", {
     p_id: eventId,
     p_people: people.map((person) => ({ id: person.id, name: person.name, avatar_seed: person.avatarSeed })),
@@ -158,6 +171,10 @@ export async function savePeople(eventId: string, people: Person[], create: bool
 }
 
 export async function changeParticipant(eventId: string, participantId: string, restore: boolean) {
+  if (!usesTripInvites) {
+    if (restore) throw new Error("Participant archives require the membership API.");
+    return codeTrips.deleteParticipant(eventId, participantId);
+  }
   const { data, error } = await supabase.rpc("chop_change_participant", {
     p_id: eventId, p_person: participantId, p_restore: restore,
   });
@@ -166,6 +183,7 @@ export async function changeParticipant(eventId: string, participantId: string, 
 }
 
 export async function saveBill(eventId: string, item: BillItem, editing: boolean) {
+  if (!usesTripInvites) return codeTrips.saveBill(eventId, item, editing);
   const payload = { ...item, date: getLocalDateKey(item.date) } satisfies Json;
   const { data, error } = await supabase.rpc("chop_save_bill", {
     p_id: eventId,
@@ -177,11 +195,13 @@ export async function saveBill(eventId: string, item: BillItem, editing: boolean
 }
 
 export async function deleteBillItem(eventId: string, billId: string) {
+  if (!usesTripInvites) return codeTrips.deleteBill(eventId, billId);
   const { error } = await supabase.rpc("chop_delete_bill", { p_id: eventId, p_bill: billId });
   if (error) throw error;
 }
 
 export async function updateEventCurrencyConversion(eventId: string, revision: number, settings: CurrencyConversionSettings | null) {
+  if (!usesTripInvites) return codeTrips.updateConversion(eventId, settings);
   const { error } = await supabase.rpc("chop_save_conversion", {
     p_id: eventId,
     p_revision: revision,
@@ -195,6 +215,7 @@ export async function addSettlement(
   revision: number,
   payment: { requestId: string; fromPersonId: string; toPersonId: string; currency: string; amount: number },
 ) {
+  if (!usesTripInvites) return codeTrips.addSettlement(eventId, payment);
   const { data, error } = await supabase.rpc("chop_record_payment", {
     p_id: eventId,
     p_revision: revision,
@@ -209,6 +230,7 @@ export async function addSettlement(
 }
 
 export async function removeSettlement(eventId: string, settlementId: string) {
+  if (!usesTripInvites) return codeTrips.removeSettlement(eventId, settlementId);
   const { error } = await supabase.rpc("chop_undo_payment", { p_id: eventId, p_payment: settlementId });
   if (error) throw error;
 }
