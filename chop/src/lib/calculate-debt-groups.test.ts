@@ -150,7 +150,7 @@ describe("calculateDebtGroups", () => {
     expect(debts[0]?.amounts).toEqual([{ currency: "₫", amount: 80_237 }]);
   });
 
-  it("suppresses negligible residuals left by older settlements", () => {
+  it("preserves genuine balances even when only a few minor units are due", () => {
     const debts = calculateDebtGroups({
       people,
       billItems: [bill({ amount: 30, currency: "$" })],
@@ -164,6 +164,46 @@ describe("calculateDebtGroups", () => {
       ],
     });
 
+    expect(debts[0]?.amounts).toEqual([{ currency: "$", amount: 0.02 }]);
+  });
+
+  it("keeps paid amounts settled when a currency without a rate is added", () => {
+    const debts = calculateDebtGroups({
+      people,
+      billItems: [
+        bill({ currency: "$", amount: 10, sharedWith: ["b"] }),
+        bill({ currency: "€", amount: 12, sharedWith: ["b"] }),
+      ],
+      settlements: [{ from_person_id: "b", to_person_id: "a", currency: "฿", amount: 350 }],
+      currencyConversion: {
+        baseCurrency: "฿",
+        ratesToBase: { $: { sourceAmount: "1", baseAmount: "35" } },
+        lockedAt: "2026-12-27",
+      },
+    });
+    expect(debts[0]?.amounts).toEqual([{ currency: "€", amount: 12 }]);
+  });
+
+  it("does not round a paid same-currency bill back into debt during conversion", () => {
+    const debts = calculateDebtGroups({
+      people,
+      billItems: [bill({ currency: "$", amount: 0.02, sharedWith: ["b"] })],
+      settlements: [{ from_person_id: "b", to_person_id: "a", currency: "$", amount: 0.02 }],
+      currencyConversion: {
+        baseCurrency: "¥",
+        ratesToBase: { $: { sourceAmount: "1", baseAmount: "50" } },
+        lockedAt: null,
+      },
+    });
     expect(debts).toEqual([]);
+  });
+
+  it("preserves debt and payments involving archived participants", () => {
+    const debts = calculateDebtGroups({
+      people: [{ ...people[0]!, archived: true }, people[1]!],
+      billItems: [bill({ currency: "$", amount: 10, sharedWith: ["b"] })],
+      settlements: [{ from_person_id: "b", to_person_id: "a", currency: "$", amount: 4 }],
+    });
+    expect(debts).toEqual([{ fromPerson: "b", toPerson: "a", amounts: [{ currency: "$", amount: 6 }] }]);
   });
 });

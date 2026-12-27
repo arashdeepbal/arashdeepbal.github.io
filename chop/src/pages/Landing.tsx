@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/lib/app-toast";
-import { createEvent, checkEventExists, generateEventCode } from "@/services/database";
+import { createEvent, joinTrip, generateEventCode } from "@/services/database";
 import { LandingHeartIcon } from "@/components/icons/landing-heart-icon";
 import { LandingPlusIcon } from "@/components/icons/landing-plus-icon";
 import {
@@ -19,15 +19,20 @@ import {
   readRecentTrips,
   type RecentTrip,
 } from "@/lib/recent-trips";
+import { readTripInvite } from "@/lib/share-trip";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { waitForMotion } from "@/lib/motion";
-import { ThemeImage } from "@/components/theme-image";
 
-const HERO = `${import.meta.env.BASE_URL}landing-hero.webp`;
-const DARK_HERO = `${import.meta.env.BASE_URL}landing-hero-dark.webp`;
+const HERO = `${import.meta.env.BASE_URL}illustrations/landing-hero.webp`;
 const HERO_ALT = "German Shepherd puppy holding a large banknote";
 export default function Landing() {
+  const { hash, search } = useLocation();
+  const invite = readTripInvite(hash);
+  const [entryMode, setEntryMode] = useState<"create" | "join">(() =>
+    invite || new URLSearchParams(search).has("join") ? "join" : "create"
+  );
   const [tripName, setTripName] = useState("");
-  const [accessCode, setAccessCode] = useState("");
+  const [accessCode, setAccessCode] = useState(invite ?? "");
   const [isCreating, setIsCreating] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [recentTrips, setRecentTrips] = useState<RecentTrip[]>(readRecentTrips);
@@ -45,6 +50,7 @@ export default function Landing() {
   };
 
   const handleCreateTrip = async () => {
+    if (isCreating) return;
     if (!tripName.trim()) {
       toast.error("Please enter a trip name", { id: "trip-create" });
       return;
@@ -67,9 +73,7 @@ export default function Landing() {
         }
       }
       if (!eventCode) throw new Error("Could not generate a unique trip code");
-      toast.success(`Trip created! Access code: ${eventCode}`, {
-        id: "trip-create",
-      });
+      toast.success("Trip created", { id: "trip-create" });
       navigate(`/bill/${eventCode}`);
     } catch (error) {
       console.error("Error creating trip:", error);
@@ -81,24 +85,20 @@ export default function Landing() {
     }
   };
   const handleJoinTrip = async () => {
-    if (!accessCode.trim()) {
-      toast.error("Please enter an access code", { id: "trip-join" });
+    if (isJoining) return;
+    const code = readTripInvite(accessCode);
+    if (!code) {
+      toast.error("Paste a trip invitation link or access code.", { id: "trip-join" });
       return;
     }
 
-    if (!/^\d{6}$/.test(accessCode.trim())) {
-      toast.error("Please enter a valid 6-digit access code", { id: "trip-join" });
-      return;
-    }
     setIsJoining(true);
     try {
-      const exists = await checkEventExists(accessCode.trim());
-      if (exists) {
-        navigate(`/bill/${accessCode.trim()}`);
+      const id = await joinTrip(code);
+      if (id) {
+        navigate(`/bill/${id}`, { replace: Boolean(invite) });
       } else {
-        toast.error("Trip not found. Please check the access code.", {
-          id: "trip-join",
-        });
+        toast.error("Invitation unavailable. Ask someone on the trip for a fresh link.", { id: "trip-join" });
       }
     } catch (error) {
       console.error("Error checking trip:", error);
@@ -112,9 +112,8 @@ export default function Landing() {
       <main className="app-page">
         <header className="space-y-3 text-center">
           <div className="flex w-full justify-center">
-            <ThemeImage
+            <img
               src={HERO}
-              darkSrc={DARK_HERO}
               alt={HERO_ALT}
               width={256}
               height={256}
@@ -166,7 +165,7 @@ export default function Landing() {
                             {trip.name}
                           </span>
                           <span className="mt-0.5 block text-sm tabular-nums text-muted-foreground">
-                            Trip ID: {trip.id}
+                            Open trip
                           </span>
                         </button>
                         <Button
@@ -187,107 +186,96 @@ export default function Landing() {
             </section>
           ) : null}
 
-          <section aria-labelledby="landing-create-heading">
-            <Card>
-              <CardHeader className="p-4 pb-4">
-                <CardTitle
-                  as="h2"
-                  id="landing-create-heading"
-                  className="text-left text-xl font-semibold tracking-tight text-foreground"
-                >
-                  Create a new trip
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4 p-4 pt-0">
-                <div className="space-y-2">
-                  <Label htmlFor="landing-trip-name">Trip name</Label>
-                  <Input
-                    id="landing-trip-name"
-                    type="text"
-                    autoComplete="off"
-                    placeholder="e.g., Weekend in Chiang Mai"
-                    value={tripName}
-                    onChange={(e) => setTripName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        handleCreateTrip();
-                      }
-                    }}
-                  />
-                </div>
-                <Button
-                  type="button"
-                  onClick={handleCreateTrip}
-                  className="w-full gap-2 text-base font-medium"
-                  size="lg"
-                  disabled={isCreating}
-                >
-                  {!isCreating && (
-                    <LandingPlusIcon className="!size-5 shrink-0 text-primary-foreground" />
-                  )}
-                  {isCreating ? "Creating…" : "Create trip"}
-                </Button>
-              </CardContent>
-            </Card>
-          </section>
+          <Card aria-label="Create or join a trip" className="overflow-hidden">
+            <ToggleGroup
+              type="single"
+              aria-label="Trip entry"
+              value={entryMode}
+              onValueChange={(value) => {
+                if (value === "create" || value === "join") setEntryMode(value);
+              }}
+              className="mx-4 mt-4 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+            >
+              <ToggleGroupItem value="create" className="min-h-11 min-w-0 px-2 text-sm font-semibold data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm">Create a trip</ToggleGroupItem>
+              <ToggleGroupItem value="join" className="min-h-11 min-w-0 px-2 text-sm font-semibold data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-sm">Join a trip</ToggleGroupItem>
+            </ToggleGroup>
 
-          <div className="flex items-center gap-3" role="separator" aria-hidden>
-            <div className="h-px flex-1 bg-border" />
-            <span className="shrink-0 text-xs text-muted-foreground">or</span>
-            <div className="h-px flex-1 bg-border" />
-          </div>
-
-          <section aria-labelledby="landing-join-heading">
-            <Card className="bg-secondary/20">
-              <CardHeader className="p-4 pb-4">
-                <CardTitle
-                  as="h2"
-                  id="landing-join-heading"
-                  className="text-left text-xl font-semibold tracking-tight text-foreground"
-                >
-                  Join an existing trip
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4 p-4 pt-0">
-                <div className="space-y-2">
-                  <Label htmlFor="landing-access-code">Access code</Label>
-                  <Input
-                    id="landing-access-code"
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    autoComplete="one-time-code"
-                    placeholder="Enter the 6-digit code"
-                    aria-describedby="landing-access-code-hint"
-                    value={accessCode}
-                    onChange={(e) => setAccessCode(e.target.value.replace(/\D/g, ""))}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        handleJoinTrip();
-                      }
-                    }}
-                    maxLength={6}
-                  />
-                  <p id="landing-access-code-hint" className="text-xs text-muted-foreground">
-                    You’ll find this number in the shared trip link.
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  onClick={handleJoinTrip}
-                  variant="secondary"
-                  className="w-full gap-2 text-base font-medium"
-                  size="lg"
-                  disabled={isJoining}
-                >
-                  {!isJoining && (
-                    <LandingHeartIcon className="!size-5 shrink-0 text-primary" />
-                  )}
-                  {isJoining ? "Joining…" : "Join trip"}
-                </Button>
-              </CardContent>
-            </Card>
-          </section>
+            {entryMode === "create" ? (
+              <section aria-label="Create a new trip">
+                <CardContent className="space-y-4 p-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="landing-trip-name">Trip name</Label>
+                    <Input
+                      id="landing-trip-name"
+                      type="text"
+                      autoComplete="off"
+                      placeholder="e.g., Weekend in Chiang Mai"
+                      maxLength={120}
+                      value={tripName}
+                      onChange={(e) => setTripName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          handleCreateTrip();
+                        }
+                      }}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    onClick={handleCreateTrip}
+                    className="w-full gap-2 text-base font-medium"
+                    size="lg"
+                    disabled={isCreating}
+                  >
+                    {!isCreating && (
+                      <LandingPlusIcon className="!size-5 shrink-0 text-primary-foreground" />
+                    )}
+                    {isCreating ? "Creating…" : "Create trip"}
+                  </Button>
+                </CardContent>
+              </section>
+            ) : (
+              <section aria-label="Join an existing trip">
+                <CardContent className="space-y-4 p-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="landing-access-code">Access code</Label>
+                    <Input
+                      id="landing-access-code"
+                      type="text"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="Paste link or access code"
+                      aria-describedby="landing-access-code-hint"
+                      value={accessCode}
+                      onChange={(event) => setAccessCode(event.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          handleJoinTrip();
+                        }
+                      }}
+                    />
+                    <p id="landing-access-code-hint" className="text-xs text-muted-foreground">
+                      Ask someone on the trip to send you an invite link or access code.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    onClick={handleJoinTrip}
+                    variant="secondary"
+                    className="w-full gap-2 text-base font-medium"
+                    size="lg"
+                    disabled={isJoining}
+                  >
+                    {!isJoining && (
+                      <LandingHeartIcon className="!size-5 shrink-0 text-primary" />
+                    )}
+                    {isJoining ? "Joining…" : "Join trip"}
+                  </Button>
+                </CardContent>
+              </section>
+            )}
+          </Card>
         </div>
       </main>
     </div>

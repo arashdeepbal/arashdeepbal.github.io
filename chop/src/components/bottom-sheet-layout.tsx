@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useLayoutEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import {
   FormSubpageBottomBar,
   FormSubpageHeader,
@@ -151,6 +151,7 @@ interface SelectionBottomSheetProps {
   contentClassName?: string;
   headerClassName?: string;
   maxHeightClassName?: string;
+  fitVisualViewport?: boolean;
 }
 
 /** Compact list picker with a consistent header, scroll region, and safe area. */
@@ -163,8 +164,36 @@ export function SelectionBottomSheet({
   headerContent,
   contentClassName,
   headerClassName,
-  maxHeightClassName = "max-h-[min(94dvh,800px)]",
+  maxHeightClassName = "max-h-[min(94dvh,800px,var(--selection-viewport-height,100dvh))]",
+  fitVisualViewport = false,
 }: SelectionBottomSheetProps) {
+  const [viewportStyle, setViewportStyle] = useState<CSSProperties>();
+
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    if (!open || !fitVisualViewport || !viewport) return;
+
+    const updateViewport = () => {
+      // The keyboard can shrink or pan the visual viewport without resizing fixed-position elements.
+      const visibleBottom = viewport.offsetTop + viewport.height;
+      const bottom = Math.max(0, document.documentElement.clientHeight - visibleBottom);
+      setViewportStyle({
+        bottom,
+        "--selection-viewport-height": `calc(${viewport.height}px - var(--safe-area-top))`,
+      } as CSSProperties);
+    };
+
+    updateViewport();
+    window.addEventListener("resize", updateViewport);
+    viewport.addEventListener("resize", updateViewport);
+    viewport.addEventListener("scroll", updateViewport);
+    return () => {
+      window.removeEventListener("resize", updateViewport);
+      viewport.removeEventListener("resize", updateViewport);
+      viewport.removeEventListener("scroll", updateViewport);
+    };
+  }, [open, fitVisualViewport]);
+
   return (
     <BottomSheetFrame
       open={open}
@@ -172,6 +201,7 @@ export function SelectionBottomSheet({
       title={title}
       description={description}
       hideClose
+      style={fitVisualViewport ? viewportStyle : undefined}
       className={cn(
         maxHeightClassName,
         "pb-[var(--safe-area-bottom)]",

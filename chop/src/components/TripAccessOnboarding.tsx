@@ -4,30 +4,26 @@ import { Card } from "@/components/ui/card";
 import { TRIP_ACCESS_GUIDANCE } from "@/lib/trip-access-guidance";
 import { Check, Share2 } from "lucide-react";
 import { toast } from "@/lib/app-toast";
-import { copyText, shareTrip } from "@/lib/share-trip";
+import { copyText, getTripInviteUrl, shareTrip } from "@/lib/share-trip";
 import { FeedbackIcon } from "@/components/FeedbackIcon";
 import { useTransientFeedback } from "@/hooks/use-transient-feedback";
 import { IllustratedState } from "@/components/IllustratedState";
-import { ThemeImage } from "@/components/theme-image";
 
 interface TripAccessOnboardingProps {
-  eventId: string;
+  inviteCode: string;
   tripName: string;
   onContinue: () => void;
 }
 
 export function TripAccessOnboarding({
-  eventId,
+  inviteCode,
   tripName,
   onContinue,
 }: TripAccessOnboardingProps) {
   const shareFeedback = useTransientFeedback();
   const linkCopyFeedback = useTransientFeedback();
   const numberCopyFeedback = useTransientFeedback();
-  const tripUrl = new URL(
-    `bill/${eventId}`,
-    `${window.location.origin}${import.meta.env.BASE_URL}`,
-  ).toString();
+  const tripUrl = getTripInviteUrl(inviteCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
 
   const copyToClipboard = async (
     value: string,
@@ -64,17 +60,16 @@ export function TripAccessOnboarding({
         as="header"
         className="gap-3"
         illustration={
-          <ThemeImage
-            src={`${import.meta.env.BASE_URL}trip-link-onboarding.webp`}
-          darkSrc={`${import.meta.env.BASE_URL}trip-link-onboarding-dark.webp`}
-            alt="A bookmark marking a private web link."
+          <img
+            src={`${import.meta.env.BASE_URL}illustrations/trip-invitation.webp`}
+            alt=""
             width={180}
             height={180}
             className="empty-state-illustration"
             decoding="async"
           />
         }
-        title="Bookmark your trip link"
+        title="Keep your trip invitation"
         titleAs="h1"
       />
 
@@ -101,7 +96,7 @@ export function TripAccessOnboarding({
       >
         <Card className="p-4">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-muted-foreground">Trip link</p>
+            <p className="text-sm font-medium text-muted-foreground">Invite link</p>
             <a
               href={tripUrl}
               target="_blank"
@@ -146,9 +141,9 @@ export function TripAccessOnboarding({
 
         <Card className="flex items-center justify-between gap-4 p-4">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-muted-foreground">Trip number</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums tracking-wide text-foreground">
-              {eventId}
+            <p className="text-sm font-medium text-muted-foreground">Access code</p>
+            <p className="mt-1 break-all text-sm font-medium text-foreground">
+              {inviteCode}
             </p>
           </div>
           <Button
@@ -157,8 +152,8 @@ export function TripAccessOnboarding({
             className="shrink-0 gap-2"
             onClick={() =>
               void copyToClipboard(
-                eventId,
-                "Trip number copied",
+                inviteCode,
+                "Access code copied",
                 "onboarding-copy-trip-number",
                 numberCopyFeedback.trigger,
               )
@@ -167,7 +162,7 @@ export function TripAccessOnboarding({
             <FeedbackIcon active={numberCopyFeedback.active}>
               <IconCopy className="h-5 w-5" />
             </FeedbackIcon>
-            Copy number
+            Copy code
           </Button>
         </Card>
       </section>

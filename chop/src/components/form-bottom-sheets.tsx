@@ -119,7 +119,7 @@ export function CurrencyBottomSheet({
   useEffect(() => {
     if (open) {
       setSearch("");
-      const t = requestAnimationFrame(() => searchInputRef.current?.focus());
+      const t = requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
       return () => cancelAnimationFrame(t);
     }
   }, [open]);
@@ -180,6 +180,7 @@ export function CurrencyBottomSheet({
         onOpenChange={handleOpenChange}
         title="Select currency"
         description="Search for and choose a currency for this bill."
+        fitVisualViewport
         headerContent={
           <div className="relative">
             <Search

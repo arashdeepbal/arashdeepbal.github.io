@@ -2,6 +2,19 @@ export async function copyText(value: string) {
   await navigator.clipboard.writeText(value);
 }
 
+export function getTripInviteUrl(inviteCode: string, baseUrl: string) {
+  const url = new URL(baseUrl);
+  url.hash = new URLSearchParams({ invite: inviteCode }).toString();
+  return url.toString();
+}
+
+export function readTripInvite(value: string) {
+  const text = value.trim();
+  const fragment = text.includes("#") ? text.slice(text.indexOf("#") + 1) : null;
+  const code = fragment ? new URLSearchParams(fragment).get("invite") : text;
+  return code && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(code) ? code.toLowerCase() : null;
+}
+
 export async function shareTrip({
   tripName,
   tripUrl,

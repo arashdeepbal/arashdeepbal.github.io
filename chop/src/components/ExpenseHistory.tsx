@@ -4,6 +4,7 @@ import { ArrowRight, Search, Undo2 } from "lucide-react";
 import { BillItem, Person } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Input } from "@/components/ui/input";
 import { ConfirmBottomSheet } from "@/components/ConfirmBottomSheet";
 import { IconBin, IconEdit } from "@/components/icons/app-icons";
@@ -22,7 +23,6 @@ import { REMOVED_PARTICIPANT_LABEL } from "@/lib/participant-avatar";
 import { cn } from "@/lib/utils";
 import { waitForMotion } from "@/lib/motion";
 import { IllustratedState } from "@/components/IllustratedState";
-import { ThemeImage } from "@/components/theme-image";
 
 interface ExpenseHistoryProps {
   billItems: BillItem[];
@@ -77,6 +77,7 @@ export default function ExpenseHistory({
   const [settlementToUndo, setSettlementToUndo] = useState<HistoryItem | null>(null);
   const [removingItemId, setRemovingItemId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [entryType, setEntryType] = useState<"all" | HistoryItem["type"]>("all");
   const [visibleDateGroups, setVisibleDateGroups] = useState(
     INITIAL_VISIBLE_DATE_GROUPS,
   );
@@ -119,22 +120,24 @@ export default function ExpenseHistory({
     );
   }, [billItems, getPersonNameById, settlements]);
 
-  const showHistorySearch = sortedItems.length >= 5;
+  const showHistorySearch = sortedItems.length > 0;
 
   const filteredItems = useMemo(() => {
-    if (!showHistorySearch) return sortedItems;
     const normalizedQuery = query.trim().toLowerCase();
-    if (!normalizedQuery) return sortedItems;
-
     return sortedItems.filter((item) => {
+      if (entryType !== "all" && item.type !== entryType) return false;
+      if (!normalizedQuery) return true;
       const involvedPeople =
         item.type === "settlement"
           ? [item.fromPerson, item.toPerson]
           : [item.paidBy, ...(item.sharedWith ?? []), ...(item.personSplits ?? []).map((split) => split.personId)];
+      const currency = getCurrencyByValue(item.currency);
       const searchableText = [
         item.description,
         item.currency,
-        getCurrencyByValue(item.currency)?.iso,
+        currency?.iso,
+        currency?.fullName,
+        currency?.symbol,
         ...involvedPeople
           .filter((personId): personId is string => Boolean(personId))
           .map(getPersonNameById),
@@ -144,7 +147,7 @@ export default function ExpenseHistory({
         .toLowerCase();
       return searchableText.includes(normalizedQuery);
     });
-  }, [getPersonNameById, query, showHistorySearch, sortedItems]);
+  }, [entryType, getPersonNameById, query, sortedItems]);
 
   const groupedItems = useMemo(() => {
     const groups = new Map<string, HistoryItem[]>();
@@ -159,7 +162,7 @@ export default function ExpenseHistory({
 
   useEffect(() => {
     setVisibleDateGroups(INITIAL_VISIBLE_DATE_GROUPS);
-  }, [query]);
+  }, [entryType, query]);
 
   useEffect(() => {
     if (!showHistorySearch) setQuery("");
@@ -170,9 +173,8 @@ export default function ExpenseHistory({
       <IllustratedState
         className="gap-4 py-10"
         illustration={
-          <ThemeImage
-            src={`${import.meta.env.BASE_URL}trip-not-found.jpg`}
-          darkSrc={`${import.meta.env.BASE_URL}trip-not-found-dark.webp`}
+          <img
+            src={`${import.meta.env.BASE_URL}illustrations/history-empty.webp`}
             alt=""
             width={180}
             height={180}
@@ -210,6 +212,20 @@ export default function ExpenseHistory({
           </div>
         </section>
       ) : null}
+
+      <ToggleGroup
+        type="single"
+        aria-label="Filter history by entry type"
+        value={entryType}
+        onValueChange={(value) => {
+          if (value === "all" || value === "expense" || value === "settlement") setEntryType(value);
+        }}
+        className="justify-start"
+      >
+        <ToggleGroupItem value="all" variant="outline">All</ToggleGroupItem>
+        <ToggleGroupItem value="expense" variant="outline">Expenses</ToggleGroupItem>
+        <ToggleGroupItem value="settlement" variant="outline">Payments</ToggleGroupItem>
+      </ToggleGroup>
 
       {visibleGroups.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
@@ -279,6 +295,7 @@ export default function ExpenseHistory({
                           type="button"
                           variant="outline"
                           className="w-full gap-2 font-medium"
+                          aria-label={`Undo payment from ${getPersonNameById(item.fromPerson ?? "")} to ${getPersonNameById(item.toPerson ?? "")}, ${getCurrencyByValue(item.currency)?.iso ?? item.currency} ${formatCurrencyAmount(item.amount, item.currency)}`}
                           onClick={() => setSettlementToUndo(item)}
                         >
                           <Undo2 className="h-4 w-4" aria-hidden />
@@ -363,6 +380,7 @@ export default function ExpenseHistory({
                           type="button"
                           variant="outline"
                           className="flex-1 gap-2 font-medium"
+                          aria-label={`Edit ${item.description}`}
                           onClick={() => onEditItem(item.billItem!)}
                         >
                           <IconEdit className="h-4 w-4" />
@@ -374,6 +392,7 @@ export default function ExpenseHistory({
                           type="button"
                           variant="deleteOutline"
                           className="flex-1 gap-2 font-medium"
+                          aria-label={`Delete ${item.description}`}
                           onClick={() => setExpenseToDelete(item)}
                         >
                           <IconBin className="h-4 w-4" />

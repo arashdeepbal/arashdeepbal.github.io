@@ -117,6 +117,24 @@
     @apply mx-auto w-full max-w-app px-4 py-8;
   }
 
+  .expense-date-input {
+    position: relative;
+  }
+
+  .expense-date-input::-webkit-calendar-picker-indicator {
+    position: absolute;
+    inset-inline-end: 0;
+    top: 50%;
+    box-sizing: content-box;
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    padding: 0.875rem;
+    transform: translateY(-50%);
+    background-size: 1rem;
+    cursor: pointer;
+  }
+
   /** Empty state artwork: one size everywhere (180×180). */
   .empty-state-illustration {
     @apply h-[180px] w-[180px] max-w-full object-contain;

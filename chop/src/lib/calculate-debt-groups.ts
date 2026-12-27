@@ -1,7 +1,7 @@
 import { amountsEqually, amountsFromWeights } from "@/lib/split-total-by-percents";
 import { getCurrencyFractionDigits } from "@/lib/format-amount";
 import {
-  convertTripBalancesToBase,
+  convertCurrencyAmount,
   type CurrencyConversionSettings,
 } from "@/lib/currency-conversion";
 import type { BillItem, Person } from "@/types";
@@ -41,22 +41,7 @@ export function calculateDebtGroups({
   settlements: SettlementRecord[];
   currencyConversion?: CurrencyConversionSettings | null;
 }): DebtGroup[] {
-  if (currencyConversion) {
-    const converted = convertTripBalancesToBase({
-      billItems,
-      settlements,
-      settings: currencyConversion,
-    });
-    return calculateDebtGroups({
-      billItems: converted.billItems,
-      people,
-      settlements: converted.settlements,
-    });
-  }
   const balancesByCurrency = new Map<string, Map<string, Balance>>();
-  const settledCurrencies = new Set(
-    settlements.map((settlement) => settlement.currency),
-  );
   const personOrder = new Map<string, number>();
 
   const registerPerson = (personId: string) => {
@@ -121,8 +106,6 @@ export function calculateDebtGroups({
   }
 
   for (const settlement of settlements) {
-    const currencyBalances = balancesByCurrency.get(settlement.currency);
-    if (!currencyBalances) continue;
     const settledUnits = toUnits(
       settlement.amount,
       getCurrencyFractionDigits(settlement.currency),
@@ -133,27 +116,58 @@ export function calculateDebtGroups({
       settledUnits;
   }
 
-  const groupsByPersonPair = new Map<string, DebtGroup>();
-
+  // Settle in the original currency first. Convert the remaining net so a
+  // bill and payment that cancel have no rounding difference after conversion.
+  const netByCurrency = new Map<string, Map<string, number>>();
   for (const [currency, balances] of balancesByCurrency) {
-    const fractionDigits = getCurrencyFractionDigits(currency);
-    const factor = 10 ** fractionDigits;
-    const negligibleUnits = settledCurrencies.has(currency) ? 5 : 0;
-    const netBalances = new Map<string, number>();
-    for (const [personId, balance] of balances) {
-      netBalances.set(personId, balance.paid - balance.owes);
+    const nets = Array.from(balances, ([personId, balance]) => ({
+      personId,
+      units: balance.paid - balance.owes,
+    }));
+    const factor = 10 ** getCurrencyFractionDigits(currency);
+    const totalCredit = nets.reduce((sum, entry) => sum + Math.max(0, entry.units), 0);
+    const converted = currencyConversion && currency !== currencyConversion.baseCurrency
+      ? convertCurrencyAmount(totalCredit / factor, currency, currencyConversion)
+      : null;
+    const targetCurrency = converted == null ? currency : currencyConversion!.baseCurrency;
+    let target = netByCurrency.get(targetCurrency);
+    if (!target) {
+      target = new Map();
+      netByCurrency.set(targetCurrency, target);
     }
 
+    if (converted == null) {
+      for (const { personId, units } of nets) {
+        target.set(personId, (target.get(personId) ?? 0) + units);
+      }
+    } else {
+      const digits = getCurrencyFractionDigits(targetCurrency);
+      for (const direction of [1, -1]) {
+        const weights = nets.filter(({ units }) => direction * units > 0).map(({ personId, units }) => ({
+          personId,
+          weight: Math.abs(units),
+        })).sort((a, b) => a.personId.localeCompare(b.personId));
+        for (const { personId, amount } of amountsFromWeights(converted, weights, digits)) {
+          target.set(personId, (target.get(personId) ?? 0) + direction * toUnits(amount, digits));
+        }
+      }
+    }
+  }
+
+  const groupsByPersonPair = new Map<string, DebtGroup>();
+
+  for (const [currency, netBalances] of netByCurrency) {
+    const factor = 10 ** getCurrencyFractionDigits(currency);
     const byPersonOrder = (a: string, b: string) =>
       (personOrder.get(a) ?? 0) - (personOrder.get(b) ?? 0);
     const debtors = [...netBalances.keys()]
       .filter(
-        (personId) => (netBalances.get(personId) ?? 0) < -negligibleUnits,
+        (personId) => (netBalances.get(personId) ?? 0) < 0,
       )
       .sort(byPersonOrder);
     const creditors = [...netBalances.keys()]
       .filter(
-        (personId) => (netBalances.get(personId) ?? 0) > negligibleUnits,
+        (personId) => (netBalances.get(personId) ?? 0) > 0,
       )
       .sort(byPersonOrder);
 
@@ -164,7 +178,6 @@ export function calculateDebtGroups({
         if (remaining <= 0 || creditorBalance <= 0) continue;
 
         const transferUnits = Math.min(remaining, creditorBalance);
-        if (transferUnits <= negligibleUnits) continue;
         const personPairKey = JSON.stringify([debtorId, creditorId]);
         let group = groupsByPersonPair.get(personPairKey);
         if (!group) {

@@ -1,230 +1,258 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BillItem, Person } from "@/types";
+import type { CurrencyConversionSettings } from "@/lib/currency-conversion";
+import { calculateDebtGroups } from "@/lib/calculate-debt-groups";
 import {
-  parseCurrencyConversion,
-  type CurrencyConversionSettings,
-} from "@/lib/currency-conversion";
-import { removeParticipantFromBillItem } from "@/lib/remove-participant-references";
-import {
-  addIndividualSettlement,
-  addParticipant,
-  addBillItem as createBillItem,
-  deleteEvent,
-  getBillItems,
-  getEvent,
-  getIndividualSettlements,
-  getParticipants,
-  type IndividualSettlement,
-  removeBillItem as deleteBillItem,
-  removeIndividualSettlement,
-  removeParticipant,
+  addSettlement,
+  changeParticipant,
+  deleteBillItem,
+  getTripSnapshot,
+  isConflict,
+  removeSettlement as undoPayment,
+  saveBill,
+  savePeople,
   TripNotFoundError,
-  updateBillItem,
   updateEventCurrencyConversion,
-  updateParticipant,
+  type TripSnapshot,
 } from "@/services/database";
 
 type TripLoadStatus = "loading" | "ready" | "error";
 type TripLoadError = "not-found" | "unavailable" | null;
 
+export interface PaymentRequest {
+  requestId: string;
+  fromPersonId: string;
+  toPersonId: string;
+  currency: string;
+  amount: number;
+  displayedBalance: number;
+}
+
+export class BalanceChangedError extends Error {
+  constructor() {
+    super("The balance changed. Review the latest amount before recording a payment.");
+    this.name = "BalanceChangedError";
+  }
+}
+
+const EMPTY_PEOPLE: TripSnapshot["people"] = [];
+const EMPTY_BILLS: TripSnapshot["billItems"] = [];
+const EMPTY_PAYMENTS: TripSnapshot["settlements"] = [];
+
 export function useTripWorkspace(eventId: string | undefined) {
-  const [people, setPeople] = useState<Person[]>([]);
-  const [billItems, setBillItems] = useState<BillItem[]>([]);
-  const [settlements, setSettlements] = useState<IndividualSettlement[]>([]);
-  const [eventName, setEventName] = useState("");
-  const [currencyConversion, setCurrencyConversion] =
-    useState<CurrencyConversionSettings | null>(null);
+  const [state, setState] = useState<{ id: string; trip: TripSnapshot }>();
   const [loadStatus, setLoadStatus] = useState<TripLoadStatus>("loading");
   const [loadError, setLoadError] = useState<TripLoadError>(null);
-  const requestVersionRef = useRef(0);
+  const requestVersion = useRef(0);
+  const snapshot = state?.id === eventId ? state?.trip : undefined;
+
+  const requireEventId = () => {
+    if (!eventId) throw new TripNotFoundError();
+    return eventId;
+  };
+
+  const applyTrip = useCallback((id: string, trip: TripSnapshot) => {
+    setState((current) => current?.id === id && current.trip.revision > trip.revision
+      ? current
+      : { id, trip });
+  }, []);
 
   const loadTrip = useCallback(async () => {
-    const requestVersion = ++requestVersionRef.current;
+    const generation = ++requestVersion.current;
     setLoadStatus("loading");
     setLoadError(null);
-
-    if (!eventId) {
-      setLoadError("not-found");
-      setLoadStatus("error");
-      return;
-    }
-
     try {
-      const event = await getEvent(eventId);
-      const [nextPeople, nextBillItems, nextSettlements] = await Promise.all([
-        getParticipants(eventId),
-        getBillItems(eventId),
-        getIndividualSettlements(eventId),
-      ]);
-
-      if (requestVersion !== requestVersionRef.current) return;
-      setEventName(event.name);
-      setCurrencyConversion(parseCurrencyConversion(event.currency_conversion));
-      setPeople(nextPeople);
-      setBillItems(nextBillItems);
-      setSettlements(nextSettlements);
+      if (!eventId) throw new TripNotFoundError();
+      const trip = await getTripSnapshot(eventId);
+      if (generation !== requestVersion.current) return;
+      applyTrip(eventId, trip);
       setLoadStatus("ready");
     } catch (error) {
-      if (requestVersion !== requestVersionRef.current) return;
-      console.error("Error loading trip data:", error);
+      if (generation !== requestVersion.current) return;
       setLoadError(error instanceof TripNotFoundError ? "not-found" : "unavailable");
       setLoadStatus("error");
     }
-  }, [eventId]);
+  }, [applyTrip, eventId]);
 
   useEffect(() => {
     void loadTrip();
-    return () => {
-      requestVersionRef.current += 1;
-    };
+    return () => { requestVersion.current += 1; };
   }, [loadTrip]);
 
-  const addPerson = useCallback(
-    async (person: Person) => {
-      if (!eventId) throw new Error("Missing event");
-      await addParticipant(eventId, person);
-      setPeople((current) => [...current, person]);
-    },
-    [eventId],
-  );
+  const refresh = useCallback(async () => {
+    if (!eventId) return;
+    const generation = requestVersion.current;
+    try {
+      const trip = await getTripSnapshot(eventId);
+      if (requestVersion.current === generation) applyTrip(eventId, trip);
+    } catch {
+      // A transient refresh failure leaves the current view usable.
+    }
+  }, [applyTrip, eventId]);
 
-  const saveInitialParticipants = useCallback(
-    async (participants: Person[]) => {
-      if (!eventId) throw new Error("Missing event");
-      const savedParticipantIds: string[] = [];
-      try {
-        for (const person of participants) {
-          await addParticipant(eventId, person);
-          savedParticipantIds.push(person.id);
-        }
-        setPeople(participants);
-      } catch (error) {
-        await Promise.allSettled(
-          savedParticipantIds.map((personId) =>
-            removeParticipant(eventId, personId),
-          ),
-        );
-        try {
-          setPeople(await getParticipants(eventId));
-        } catch {
-          // Preserve the original save error.
-        }
-        throw error;
+  useEffect(() => {
+    if (loadStatus !== "ready") return;
+    const refreshOnResume = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", refreshOnResume);
+    window.addEventListener("focus", refreshOnResume);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshOnResume);
+      window.removeEventListener("focus", refreshOnResume);
+    };
+  }, [loadStatus, refresh]);
+
+  const updateSnapshot = (update: (trip: TripSnapshot) => TripSnapshot) => {
+    setState((current) => current?.id === eventId && current
+      ? { id: current.id, trip: update(current.trip) }
+      : current);
+  };
+
+  const addPerson = async (person: Person) => {
+    await savePeople(requireEventId(), [person], true);
+    updateSnapshot((trip) => ({
+      ...trip,
+      people: trip.people.some((entry) => entry.id === person.id) ? trip.people : [...trip.people, person],
+    }));
+    void refresh();
+  };
+
+  const saveInitialParticipants = async (people: Person[]) => {
+    await savePeople(requireEventId(), people, true);
+    updateSnapshot((trip) => ({
+      ...trip,
+      people: [...trip.people, ...people.filter((person) => !trip.people.some((entry) => entry.id === person.id))],
+    }));
+    void refresh();
+  };
+
+  const removePerson = async (personId: string) => {
+    const result = await changeParticipant(requireEventId(), personId, false);
+    updateSnapshot((trip) => ({
+      ...trip,
+      people: result === "archived"
+        ? trip.people.map((person) => person.id === personId ? { ...person, archived: true } : person)
+        : trip.people.filter((person) => person.id !== personId),
+    }));
+    void refresh();
+    return result;
+  };
+
+  const restorePerson = async (personId: string) => {
+    await changeParticipant(requireEventId(), personId, true);
+    updateSnapshot((trip) => ({
+      ...trip,
+      people: trip.people.map((person) => person.id === personId ? { ...person, archived: false } : person),
+    }));
+    void refresh();
+  };
+
+  const updatePerson = async (person: Person) => {
+    await savePeople(requireEventId(), [person], false);
+    updateSnapshot((trip) => ({
+      ...trip,
+      people: trip.people.map((entry) => entry.id === person.id
+        ? { ...entry, name: person.name, avatarSeed: person.avatarSeed }
+        : entry),
+    }));
+    void refresh();
+  };
+
+  const persistBill = async (item: BillItem, editing: boolean) => {
+    try {
+      const saved = await saveBill(requireEventId(), item, editing);
+      updateSnapshot((trip) => ({
+        ...trip,
+        billItems: trip.billItems.some((bill) => bill.id === saved.id)
+          ? trip.billItems.map((bill) => bill.id === saved.id ? saved : bill)
+          : [...trip.billItems, saved],
+      }));
+      void refresh();
+    } catch (error) {
+      if (isConflict(error)) void refresh();
+      throw error;
+    }
+  };
+
+  const removeBill = async (billId: string) => {
+    await deleteBillItem(requireEventId(), billId);
+    updateSnapshot((trip) => ({ ...trip, billItems: trip.billItems.filter((bill) => bill.id !== billId) }));
+    void refresh();
+  };
+
+  const updateCurrencyConversion = async (settings: CurrencyConversionSettings | null, revision: number) => {
+    try {
+      await updateEventCurrencyConversion(requireEventId(), revision, settings);
+      updateSnapshot((trip) => ({ ...trip, currencyConversion: settings }));
+      void refresh();
+    } catch (error) {
+      if (isConflict(error)) void refresh();
+      throw error;
+    }
+  };
+
+  const settleDebt = async (payment: PaymentRequest) => {
+    const id = requireEventId();
+    const generation = requestVersion.current;
+    const latest = await getTripSnapshot(id);
+    if (requestVersion.current === generation) applyTrip(id, latest);
+    const recorded = latest.settlements.find((entry) => entry.id === payment.requestId);
+    if (recorded) return recorded;
+    const proposed = calculateDebtGroups(latest)
+      .find((debt) => debt.fromPerson === payment.fromPersonId && debt.toPerson === payment.toPersonId)
+      ?.amounts.find((amount) => amount.currency === payment.currency)?.amount;
+    if (proposed !== payment.displayedBalance || payment.amount <= 0 || payment.amount > proposed) {
+      throw new BalanceChangedError();
+    }
+    try {
+      const saved = await addSettlement(id, latest.revision, payment);
+      updateSnapshot((trip) => ({
+        ...trip,
+        settlements: trip.settlements.some((entry) => entry.id === saved.id) ? trip.settlements : [...trip.settlements, saved],
+      }));
+      void refresh();
+      return saved;
+    } catch (error) {
+      if (isConflict(error)) {
+        void refresh();
+        throw new BalanceChangedError();
       }
-    },
-    [eventId],
-  );
+      throw error;
+    }
+  };
 
-  const removePerson = useCallback(
-    async (personId: string) => {
-      if (!eventId) throw new Error("Missing event");
-      await removeParticipant(eventId, personId);
-      setPeople((current) => current.filter((person) => person.id !== personId));
-      setBillItems((current) =>
-        current.map((item) => removeParticipantFromBillItem(item, personId)),
-      );
-      setSettlements((current) =>
-        current.filter(
-          (settlement) =>
-            settlement.from_person_id !== personId &&
-            settlement.to_person_id !== personId,
-        ),
-      );
-    },
-    [eventId],
-  );
-
-  const updatePerson = useCallback(async (person: Person) => {
-    await updateParticipant(person);
-    setPeople((current) =>
-      current.map((existing) => (existing.id === person.id ? person : existing)),
-    );
-  }, []);
-
-  const deleteTrip = useCallback(async () => {
-    if (!eventId) throw new Error("Missing event");
-    await deleteEvent(eventId);
-  }, [eventId]);
-
-  const addBill = useCallback(
-    async (item: BillItem) => {
-      if (!eventId) throw new Error("Missing event");
-      await createBillItem(eventId, item);
-      setBillItems((current) => [...current, item]);
-    },
-    [eventId],
-  );
-
-  const removeBill = useCallback(async (itemId: string) => {
-    await deleteBillItem(itemId);
-    setBillItems((current) => current.filter((item) => item.id !== itemId));
-  }, []);
-
-  const updateBill = useCallback(
-    async (item: BillItem) => {
-      if (!eventId) throw new Error("Missing event");
-      await updateBillItem(eventId, item);
-      setBillItems((current) =>
-        current.map((existing) => (existing.id === item.id ? item : existing)),
-      );
-    },
-    [eventId],
-  );
-
-  const updateCurrencyConversion = useCallback(
-    async (settings: CurrencyConversionSettings | null) => {
-      if (!eventId) throw new Error("Missing event");
-      await updateEventCurrencyConversion(eventId, settings);
-      setCurrencyConversion(settings);
-    },
-    [eventId],
-  );
-
-  const settleDebt = useCallback(
-    async (
-      fromPersonId: string,
-      toPersonId: string,
-      currency: string,
-      amount: number,
-    ) => {
-      if (!eventId) throw new Error("Missing event");
-      const settlement = await addIndividualSettlement(
-        eventId,
-        fromPersonId,
-        toPersonId,
-        currency,
-        amount,
-      );
-      setSettlements((current) => [...current, settlement]);
-      return settlement;
-    },
-    [eventId],
-  );
-
-  const removeSettlement = useCallback(async (settlementId: string) => {
-    await removeIndividualSettlement(settlementId);
-    setSettlements((current) =>
-      current.filter((settlement) => settlement.id !== settlementId),
-    );
-  }, []);
+  const removeSettlement = async (settlementId: string) => {
+    await undoPayment(requireEventId(), settlementId);
+    updateSnapshot((trip) => ({
+      ...trip,
+      settlements: trip.settlements.filter((payment) => payment.id !== settlementId),
+    }));
+    void refresh();
+  };
 
   return {
-    people,
-    billItems,
-    settlements,
-    eventName,
-    setEventName,
-    currencyConversion,
+    people: snapshot?.people ?? EMPTY_PEOPLE,
+    billItems: snapshot?.billItems ?? EMPTY_BILLS,
+    settlements: snapshot?.settlements ?? EMPTY_PAYMENTS,
+    eventName: snapshot?.name ?? "",
+    setEventName: (name: string) => {
+      updateSnapshot((trip) => ({ ...trip, name }));
+      void refresh();
+    },
+    inviteCode: snapshot?.inviteCode ?? "",
+    currencyConversion: snapshot?.currencyConversion ?? null,
+    revision: snapshot?.revision ?? 0,
     loadStatus,
     loadError,
     reload: loadTrip,
     addPerson,
     saveInitialParticipants,
     removePerson,
+    restorePerson,
     updatePerson,
-    deleteTrip,
-    addBill,
-    updateBill,
+    addBill: (item: BillItem) => persistBill(item, false),
+    updateBill: (item: BillItem) => persistBill(item, true),
     updateCurrencyConversion,
     removeBill,
     settleDebt,

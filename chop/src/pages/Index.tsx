@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IconPlus } from "@/components/icons/app-icons";
@@ -18,17 +18,16 @@ import MoreTabPanel from "@/components/MoreTabPanel";
 import TripBottomNav, { type TripNavSection } from "@/components/TripBottomNav";
 import { TripPageHeader } from "@/components/TripPageHeader";
 import { IllustratedState } from "@/components/IllustratedState";
-import { ThemeImage } from "@/components/theme-image";
 import {
   FloatingActionButton,
   TripFloatingActionBar,
 } from "@/components/trip-floating-action-bar";
-import { useTripWorkspace } from "@/hooks/use-trip-workspace";
+import { isConflict } from "@/services/database";
+import { useTripWorkspace, type PaymentRequest } from "@/hooks/use-trip-workspace";
 import {
   forgetRecentTrip,
   rememberRecentTrip,
 } from "@/lib/recent-trips";
-import { forgetBillFormPreferences } from "@/lib/bill-form-preferences";
 
 const TRIP_PAGE_TITLES: Record<Exclude<TripNavSection, "participants">, string> = {
   bill: "Add a bill",
@@ -52,6 +51,7 @@ function scrollTripPageToTop() {
 export default function Index() {
   const { eventId } = useParams();
   const navigate = useNavigate();
+  const { state: navigationState } = useLocation();
   const {
     people,
     billItems,
@@ -59,6 +59,7 @@ export default function Index() {
     eventName,
     setEventName,
     currencyConversion,
+    inviteCode,
     loadStatus,
     loadError,
     reload,
@@ -66,7 +67,7 @@ export default function Index() {
     saveInitialParticipants,
     removePerson,
     updatePerson,
-    deleteTrip,
+    restorePerson,
     addBill,
     updateBill,
     removeBill,
@@ -81,7 +82,7 @@ export default function Index() {
   const [showTripAccessOnboarding, setShowTripAccessOnboarding] = useState(false);
   /** Default for new line items: stored `value` in `BILL_CURRENCIES` (e.g. `$` for USD). */
   const activeCurrency = "$";
-  const [navSection, setNavSection] = useState<TripNavSection>("bill");
+  const [navSection, setNavSection] = useState<TripNavSection>(() => navigationState?.section === "summary" ? "summary" : "bill");
   const [navDirection, setNavDirection] = useState<"forward" | "backward">(
     "forward",
   );
@@ -98,6 +99,10 @@ export default function Index() {
   const [tripHeaderCompact, setTripHeaderCompact] = useState(false);
   const tripHeaderSentinelRef = useRef<HTMLDivElement>(null);
 
+  const participantIdsWithActivity = new Set([
+    ...billItems.flatMap((item) => [item.paidBy, ...item.sharedWith, ...(item.personSplits ?? []).map((split) => split.personId)]),
+    ...settlements.flatMap((payment) => [payment.from_person_id, payment.to_person_id]),
+  ].filter((id): id is string => id !== null));
   const showParticipantOnboarding = loadStatus === "ready" && people.length === 0;
   const showEmptyBillAction =
     billItems.length === 0 &&
@@ -225,30 +230,21 @@ export default function Index() {
   };
 
   const handleRemovePerson = async (personId: string) => {
-    const isLastParticipant =
-      people.length === 1 && people[0]?.id === personId;
-
     try {
-      if (isLastParticipant) {
-        await deleteTrip();
-        if (eventId) {
-          forgetRecentTrip(eventId);
-          forgetBillFormPreferences(eventId);
-        }
-        toast.success("Trip deleted");
-        navigate("/", { replace: true });
-        return;
-      }
-
-      await removePerson(personId);
+      const result = await removePerson(personId);
+      toast.success(result === "archived" ? "Participant archived" : "Participant deleted");
     } catch (error) {
-      console.error(
-        isLastParticipant ? "Error deleting trip:" : "Error removing participant:",
-        error
-      );
-      toast.error(
-        isLastParticipant ? "Failed to delete trip" : "Failed to remove participant"
-      );
+      toast.error("Couldn’t remove the participant");
+      throw error;
+    }
+  };
+
+  const handleRestorePerson = async (personId: string) => {
+    try {
+      await restorePerson(personId);
+      toast.success("Participant restored");
+    } catch (error) {
+      toast.error("Couldn’t restore the participant");
       throw error;
     }
   };
@@ -330,19 +326,14 @@ export default function Index() {
       toast.success("Expense updated", { id: "expense-update" });
     } catch (error) {
       console.error("Error updating bill item:", error);
-      toast.error("Failed to update expense", { id: "expense-update" });
+      toast.error(isConflict(error)
+        ? "This bill changed. Review the latest version in History."
+        : "Failed to update expense", { id: "expense-update" });
       throw error;
     }
   };
 
-  const handleSettleIndividual = async (fromPersonId: string, toPersonId: string, currency: string, amount: number) => {
-    try {
-      return await settleDebt(fromPersonId, toPersonId, currency, amount);
-    } catch (error) {
-      console.error('Error settling individual debt:', error);
-      throw error; // Re-throw to let the calling component handle the error
-    }
-  };
+  const handleSettleIndividual = (payment: PaymentRequest) => settleDebt(payment);
 
   const handleRemoveSettlement = async (settlementId: string) => {
     try {
@@ -380,9 +371,8 @@ export default function Index() {
             className="max-w-sm gap-4"
             illustration={
               tripWasNotFound ? (
-                <ThemeImage
-                  src={`${import.meta.env.BASE_URL}trip-not-found.jpg`}
-                  darkSrc={`${import.meta.env.BASE_URL}trip-not-found-dark.webp`}
+                <img
+                  src={`${import.meta.env.BASE_URL}illustrations/trip-invite-needed.webp`}
                   alt=""
                   width={180}
                   height={180}
@@ -391,17 +381,17 @@ export default function Index() {
                 />
               ) : undefined
             }
-            title={tripWasNotFound ? "Trip not found" : "Couldn’t load this trip"}
+            title={tripWasNotFound ? "Trip invitation needed" : "Couldn’t load this trip"}
             titleAs="h1"
             description={
               tripWasNotFound
-                ? "This trip may have been deleted, or the link or access code may be incorrect."
+                ? "Use an invitation from someone on the trip to open it on this device."
                 : "Check your connection and try again. No trip information was changed."
             }
             actions={
               <>
-              <Button type="button" onClick={() => navigate("/", { replace: true })}>
-                Go to home
+              <Button type="button" onClick={() => navigate(tripWasNotFound ? "/?join=1" : "/", { replace: true })}>
+                {tripWasNotFound ? "Use an invitation" : "Go to home"}
               </Button>
               <Button type="button" variant="outline" onClick={() => void reload()}>
                 Try again
@@ -430,10 +420,9 @@ export default function Index() {
                 as="header"
                 className="gap-3"
                 illustration={
-                    <ThemeImage
-                      src={`${import.meta.env.BASE_URL}participants-illustration.webp`}
-                    darkSrc={`${import.meta.env.BASE_URL}participants-illustration-dark.webp`}
-                    alt="Smiling man and woman standing together, representing a group of participants."
+                  <img
+                    src={`${import.meta.env.BASE_URL}illustrations/participants.webp`}
+                    alt=""
                     width={180}
                     height={180}
                     className="empty-state-illustration"
@@ -453,7 +442,7 @@ export default function Index() {
           </>
         ) : showTripAccessOnboarding && eventId ? (
           <TripAccessOnboarding
-            eventId={eventId}
+            inviteCode={inviteCode}
             tripName={eventName}
             onContinue={() => setShowTripAccessOnboarding(false)}
           />
@@ -486,6 +475,7 @@ export default function Index() {
               {eventId && navSection === "bill" && (
                 <div className="space-y-6">
                   <BillItemsManager
+                    key={`${eventId}:${editingBillItemId ?? "new"}`}
                     people={people}
                     billItems={billItems}
                     tripId={eventId}
@@ -527,6 +517,8 @@ export default function Index() {
                     people={people}
                     onAddPerson={handleAddPerson}
                     onRemovePerson={handleRemovePerson}
+                    onRestorePerson={handleRestorePerson}
+                    participantIdsWithActivity={participantIdsWithActivity}
                     onEditPerson={(p) => {
                       setParticipantsEditParticipantId(p.id);
                       setParticipantsAddView(false);
@@ -554,7 +546,7 @@ export default function Index() {
 
               {eventId && navSection === "more" && (
                 <MoreTabPanel
-                  eventId={eventId}
+                  inviteCode={inviteCode}
                   tripName={eventName}
                   people={people}
                   billItems={billItems}

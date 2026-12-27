@@ -1,6 +1,7 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useState, useLayoutEffect, useMemo, useRef } from "react";
 import { IconPlus } from "@/components/icons/app-icons";
 import { Input } from "@/components/ui/input";
+import { InfoCallout } from "@/components/ui/info-callout";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -8,11 +9,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { BillItem, Person, SplitMode, PersonSplit } from "@/types";
 import { getCurrencyByValue } from "@/lib/currencies";
 import {
-  formatAmount,
-  formatAmountInput,
+  amountInMinorUnits,
+  formatCurrencyAmount,
   getCurrencyFractionDigits,
-  normalizeAmountInput,
-  parseAmountInput,
 } from "@/lib/format-amount";
 import {
   amountsEqually,
@@ -25,6 +24,8 @@ import {
   readLastSplitMode,
   rememberLastSplitMode,
 } from "@/lib/bill-form-preferences";
+import { readBillDraft, storeBillDraft, type BillDraft } from "@/lib/bill-draft";
+import { getLocalDateKey } from "@/lib/local-date-key";
 import { cn } from "@/lib/utils";
 import PersonAvatar from "./PersonAvatar";
 import { FeedbackIcon } from "@/components/FeedbackIcon";
@@ -129,332 +130,164 @@ export default function BillItemsManager({
   onUpdateItem,
   onCancelEdit,
 }: BillItemsManagerProps) {
-  const [newItemDescription, setNewItemDescription] = useState("");
-  const [newItemAmount, setNewItemAmount] = useState("");
-  const [newItemPaidBy, setNewItemPaidBy] = useState<string | null>(null);
-  const [newItemSharedWith, setNewItemSharedWith] = useState<string[]>([]);
-  const [newItemCurrency, setNewItemCurrency] = useState(activeCurrency);
-  const [splitMode, setSplitMode] = useState<SplitMode>(() =>
-    readLastSplitMode(tripId),
-  );
-  const [personAmounts, setPersonAmounts] = useState<Record<string, string>>({});
-  const [personPercents, setPersonPercents] = useState<Record<string, string>>({});
+  const billId = editingItem?.id;
+  const defaults = (item = editingItem, recent = billItems.at(-1)): BillDraft => {
+    const source = item ?? recent;
+    const selectable = new Set(people.filter((person) =>
+      !person.archived || (item && (person.id === item.paidBy || item.sharedWith.includes(person.id)))
+    ).map((person) => person.id));
+    return {
+      description: item?.description ?? "",
+      amount: item ? String(item.amount) : "",
+      currency: source?.currency ?? activeCurrency,
+      paidBy: source?.paidBy && selectable.has(source.paidBy) ? source.paidBy : null,
+      sharedWith: source?.sharedWith.filter((id) => selectable.has(id)) ?? [],
+      date: getLocalDateKey(item?.date ?? new Date().toISOString()),
+      splitMode: item
+        ? item.splitMode ?? (item.personSplits?.length ? "amount" : "equal")
+        : readLastSplitMode(tripId),
+      amounts: Object.fromEntries(item?.personSplits?.map((split) => [split.personId, String(split.amount)]) ?? []),
+      percents: item?.splitPercents ?? {},
+      manualPercents: Boolean(item?.splitPercents),
+      revision: item?.revision,
+    };
+  };
+
+  const [savedDraft] = useState(() => readBillDraft(tripId, billId));
+  const [draft, setDraft] = useState(() => savedDraft ?? defaults());
+  const [dirty, setDirty] = useState(Boolean(savedDraft));
   const [submitting, setSubmitting] = useState(false);
+  const [attemptedSave, setAttemptedSave] = useState(false);
+  const submittingRef = useRef(false);
+  const billRequestId = useRef<string>();
   const saveFeedback = useTransientFeedback(1200);
-  const lastPercentageSharedKeyRef = useRef<string>("");
-  const previousEditingItemIdRef = useRef<string | null>(null);
-  const skipNextSharedAmountPruneRef = useRef(false);
   const inlineActionsRef = useRef<HTMLDivElement>(null);
   const inlineActionsVisible = useInlineBillActionsVisibility(inlineActionsRef);
 
-  const usedCurrencyValues = useMemo(() => {
-    const seen = new Set<string>();
-    const order: string[] = [];
-    for (const item of billItems) {
-      if (!seen.has(item.currency)) {
-        seen.add(item.currency);
-        order.push(item.currency);
-      }
-    }
-    return order;
-  }, [billItems]);
+  const selectablePeople = people.filter((person) =>
+    !person.archived || (editingItem && (person.id === editingItem.paidBy || editingItem.sharedWith.includes(person.id)))
+  );
+  const sharedWith = draft.sharedWith.filter((id) => selectablePeople.some((person) => person.id === id));
+  const paidBy = selectablePeople.find((person) => person.id === draft.paidBy);
+  const splitMode = draft.splitMode;
+  const usedCurrencyValues = useMemo(() => [...new Set(billItems.map((item) => item.currency))], [billItems]);
+  const currency = getCurrencyByValue(draft.currency)?.iso ?? draft.currency;
+  const fractionDigits = getCurrencyFractionDigits(draft.currency);
+  const scale = 10 ** fractionDigits;
+  const totalUnits = amountInMinorUnits(draft.amount, fractionDigits);
+  const percentDefaults = equalSplitPercents(sharedWith.length);
+  const percents = draft.manualPercents
+    ? draft.percents
+    : Object.fromEntries(sharedWith.map((id, i) => [id, percentDefaults[i]!.toFixed(2)]));
+  const shareInputs = splitMode === "amount" ? draft.amounts : percents;
+  const shareDigits = splitMode === "amount" ? fractionDigits : 2;
+  const shares = sharedWith.map((id) => ({
+    personId: id,
+    units: amountInMinorUnits(shareInputs[id] || "0", shareDigits),
+  }));
+  const invalidShares = shares.some(({ units }) => units == null);
+  const assigned = shares.reduce((sum, { units }) => sum + (units ?? 0), 0);
+  const target = splitMode === "amount" ? totalUnits : 10_000;
+  const remaining = target == null ? null : target - assigned;
+  const validSplit = splitMode === "equal" || (!invalidShares && remaining === 0);
+  const amountIsInvalid = Boolean(draft.amount) && !(totalUnits && totalUnits > 0);
+  const amountError = fractionDigits === 0
+    ? `Enter a whole amount in ${currency}.`
+    : `Enter a positive amount in ${currency} with up to ${fractionDigits} decimal places. Use a period if a comma is ambiguous.`;
+  const renderUnits = (units: number) =>
+    splitMode === "percentage"
+      ? `${(units / 100).toFixed(2)}%`
+      : `${currency} ${formatCurrencyAmount(units / scale, draft.currency)}`;
+  const splitStatus = invalidShares
+    ? splitMode === "percentage" ? "Enter valid percentages with up to two decimal places." : amountError
+    : remaining == null ? "Enter the bill amount to check the split."
+      : remaining === 0 ? `${renderUnits(assigned)} assigned`
+        : `${renderUnits(Math.abs(remaining))} ${remaining > 0 ? "left to assign" : "over"}`;
 
-  useEffect(() => {
-    if (!editingItem && previousEditingItemIdRef.current === null) {
-      setSplitMode(readLastSplitMode(tripId));
-    }
-  }, [editingItem, tripId]);
+  const updateDraft = (changes: Partial<BillDraft>) => {
+    const next = { ...draft, ...changes };
+    setDraft(next);
+    setDirty(true);
+    storeBillDraft(tripId, billId, next);
+  };
 
-  useEffect(() => {
-    // Reset custom split values when people change.
-    setPersonAmounts({});
-    setPersonPercents({});
-    lastPercentageSharedKeyRef.current = "";
-  }, [people]);
-
-  useEffect(() => {
-    const currentPersonIds = new Set(people.map((person) => person.id));
-    if (editingItem) {
-      // This effect and the shared-participant pruning effect both run on the
-      // editor's first mount. Preserve the stored custom amounts during that
-      // initial pass; the following sharedWith update will safely prune them.
-      skipNextSharedAmountPruneRef.current = true;
-      setNewItemDescription(editingItem.description);
-      setNewItemAmount(formatAmountInput(String(editingItem.amount)));
-      setNewItemCurrency(editingItem.currency);
-      setNewItemPaidBy(
-        editingItem.paidBy && currentPersonIds.has(editingItem.paidBy)
-          ? editingItem.paidBy
-          : null,
-      );
-      setNewItemSharedWith(
-        editingItem.sharedWith.filter((personId) => currentPersonIds.has(personId)),
-      );
-      if (editingItem.personSplits?.length) {
-        setSplitMode("amount");
-        setPersonAmounts(
-          Object.fromEntries(
-            editingItem.personSplits.map((split) => [
-              split.personId,
-              formatAmountInput(String(split.amount)),
-            ]),
-          ),
-        );
-      } else {
-        setSplitMode("equal");
-        setPersonAmounts({});
-      }
-      setPersonPercents({});
-      previousEditingItemIdRef.current = editingItem.id;
-      return;
-    }
-
-    if (previousEditingItemIdRef.current) {
-      setNewItemDescription("");
-      setNewItemAmount("");
-      setSplitMode(readLastSplitMode(tripId));
-      setPersonAmounts({});
-      setPersonPercents({});
-      previousEditingItemIdRef.current = null;
-    }
-
-    // Restore the last added bill's currency and participant selection.
-    if (billItems.length > 0) {
-      const lastBillItem = billItems[billItems.length - 1];
-      setNewItemCurrency(lastBillItem.currency);
-      setNewItemPaidBy(
-        lastBillItem.paidBy && currentPersonIds.has(lastBillItem.paidBy)
-          ? lastBillItem.paidBy
-          : null,
-      );
-      setNewItemSharedWith(
-        lastBillItem.sharedWith.filter((personId) => currentPersonIds.has(personId))
-      );
-    } else {
-      setNewItemCurrency(activeCurrency);
-      setNewItemPaidBy(null);
-      setNewItemSharedWith([]);
-    }
-  }, [billItems, activeCurrency, editingItem, people, tripId]);
-
-  useEffect(() => {
-    // Reset amounts when shared participants change
-    if (skipNextSharedAmountPruneRef.current) {
-      skipNextSharedAmountPruneRef.current = false;
-      return;
-    }
-    setPersonAmounts((currentAmounts) => {
-      const nextAmounts: Record<string, string> = {};
-      newItemSharedWith.forEach((personId) => {
-        nextAmounts[personId] = currentAmounts[personId] || "";
-      });
-      return nextAmounts;
-    });
-  }, [newItemSharedWith]);
-
-  useEffect(() => {
-    if (splitMode !== "percentage") {
-      lastPercentageSharedKeyRef.current = "";
-      return;
-    }
-    if (newItemSharedWith.length === 0) {
-      setPersonPercents({});
-      lastPercentageSharedKeyRef.current = "";
-      return;
-    }
-    const key = [...newItemSharedWith].sort().join("|");
-    if (key !== lastPercentageSharedKeyRef.current) {
-      lastPercentageSharedKeyRef.current = key;
-      const parts = equalSplitPercents(newItemSharedWith.length);
-      const next: Record<string, string> = {};
-      newItemSharedWith.forEach((id, i) => {
-        next[id] = parts[i]!.toFixed(2);
-      });
-      setPersonPercents(next);
-    }
-  }, [newItemSharedWith, splitMode]);
-
-  const validateSplit = (): boolean => {
-    const totalAmount = parseAmountInput(newItemAmount);
-    
-    if (splitMode === "amount") {
-      const totalAssigned = newItemSharedWith.reduce((sum, personId) => {
-        const amount = parseAmountInput(personAmounts[personId] || "0");
-        return sum + amount;
-      }, 0);
-      
-      if (Math.abs(totalAssigned - totalAmount) > 0.01) {
-        toast.error(
-          `Amounts must sum to ${getCurrencyByValue(newItemCurrency)?.symbol ?? newItemCurrency} ${formatAmount(totalAmount)}`
-        );
-        return false;
-      }
-    }
-
-    if (splitMode === "percentage") {
-      for (const personId of newItemSharedWith) {
-        const p = parseFloat(personPercents[personId] || "0");
-        if (!Number.isFinite(p) || p < 0) {
-          toast.error("Each percentage must be zero or greater");
-          return false;
-        }
-      }
-      const totalPct = newItemSharedWith.reduce(
-        (sum, personId) => sum + parseFloat(personPercents[personId] || "0"),
-        0
-      );
-      if (Math.abs(totalPct - 100) > 0.02) {
-        toast.error("Percentages must add up to 100%");
-        return false;
-      }
-    }
-
-    return true;
+  const discardDraft = () => {
+    storeBillDraft(tripId, billId, null);
+    setDraft(defaults());
+    setAttemptedSave(false);
+    setDirty(false);
+    billRequestId.current = undefined;
+    onCancelEdit?.();
   };
 
   const handleSaveItem = async () => {
-    if (submitting) return;
-    if (!newItemDescription.trim()) {
-      toast.error("Please enter an item description");
-      return;
-    }
-    if (!newItemAmount || parseAmountInput(newItemAmount) <= 0) {
-      toast.error("Please enter a valid amount");
-      return;
-    }
-    if (!newItemPaidBy) {
-      toast.error("Please select who paid for this item");
-      return;
-    }
-    if (newItemSharedWith.length === 0) {
-      toast.error("Please select at least one person who shares this item");
-      return;
-    }
+    if (submittingRef.current) return;
+    setAttemptedSave(true);
+    if (!draft.description.trim() || !totalUnits || !paidBy || !sharedWith.length || !validSplit || !draft.date) return;
 
-    if (splitMode !== "equal" && !validateSplit()) {
-      return;
-    }
-
-    // Generate person splits based on split mode
-    let personSplits: PersonSplit[] = [];
-    const totalAmount = parseAmountInput(newItemAmount);
-    const fractionDigits = getCurrencyFractionDigits(newItemCurrency);
-
+    const amount = totalUnits / scale;
+    let personSplits: PersonSplit[];
     if (splitMode === "equal") {
-      personSplits = amountsEqually(
-        totalAmount,
-        newItemSharedWith,
-        fractionDigits,
-      );
+      personSplits = amountsEqually(amount, sharedWith, fractionDigits);
     } else if (splitMode === "percentage") {
       personSplits = amountsFromPercents(
-        totalAmount,
-        newItemSharedWith.map((personId) => ({
-          personId,
-          percent: parseFloat(personPercents[personId] || "0"),
-        })),
+        amount,
+        shares.map(({ personId, units }) => ({ personId, percent: (units ?? 0) / 100 })),
         fractionDigits,
       );
     } else {
-      personSplits = newItemSharedWith.map((personId) => ({
-        personId,
-        amount: parseAmountInput(personAmounts[personId] || "0"),
-      }));
+      personSplits = shares.map(({ personId, units }) => ({ personId, amount: (units ?? 0) / scale }));
     }
 
+    billRequestId.current ??= crypto.randomUUID();
     const item: BillItem = {
-      id: editingItem?.id ?? crypto.randomUUID(),
-      description: newItemDescription.trim(),
-      amount: parseAmountInput(newItemAmount),
-      paidBy: newItemPaidBy,
-      sharedWith: newItemSharedWith,
-      currency: newItemCurrency,
-      date: editingItem?.date ?? new Date().toISOString(),
+      id: billId ?? billRequestId.current,
+      description: draft.description.trim(),
+      amount,
+      paidBy: paidBy.id,
+      sharedWith,
+      currency: draft.currency,
+      date: draft.date,
       personSplits,
+      splitMode,
+      revision: draft.revision,
+      splitPercents: splitMode === "percentage"
+        ? Object.fromEntries(shares.map(({ personId, units }) => [personId, ((units ?? 0) / 100).toFixed(2)]))
+        : undefined,
     };
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
-      if (editingItem && onUpdateItem) {
-        await onUpdateItem(item);
-      } else {
-        await onAddItem(item);
+      if (editingItem && onUpdateItem) await onUpdateItem(item);
+      else await onAddItem(item);
+      if (JSON.stringify(readBillDraft(tripId, billId)) === JSON.stringify(draft)) {
+        storeBillDraft(tripId, billId, null);
       }
-      setNewItemDescription("");
-      setNewItemAmount("");
-      setNewItemCurrency(activeCurrency);
-      setPersonAmounts({});
-      if (splitMode === "percentage" && newItemSharedWith.length > 0) {
-        const parts = equalSplitPercents(newItemSharedWith.length);
-        setPersonPercents(
-          Object.fromEntries(
-            newItemSharedWith.map((personId, index) => [
-              personId,
-              parts[index]!.toFixed(2),
-            ]),
-          ),
-        );
-        lastPercentageSharedKeyRef.current = [...newItemSharedWith]
-          .sort()
-          .join("|");
-      } else {
-        setPersonPercents({});
-        lastPercentageSharedKeyRef.current = "";
-      }
+      setDraft(defaults(null, item));
+      setDirty(false);
+      billRequestId.current = undefined;
+      setAttemptedSave(false);
       if (!editingItem) {
         saveFeedback.trigger();
         toast.success("Item added to the bill!", { id: "bill-save" });
       }
     } catch {
-      // The parent reports the save error; keep the form intact for retry.
+      // The parent reports the save error and the current draft remains available.
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const togglePersonInSharedWith = (personId: string) => {
-    if (newItemSharedWith.includes(personId)) {
-      setNewItemSharedWith(prev => prev.filter(id => id !== personId));
-    } else {
-      setNewItemSharedWith(prev => [...prev, personId]);
-    }
-  };
-
-  const selectAllPeople = () => {
-    setNewItemSharedWith(people.map((person) => person.id));
-  };
-
-  const clearSharedWith = () => {
-    setNewItemSharedWith([]);
-  };
-
-  const allPeopleShared =
-    people.length > 0 && newItemSharedWith.length === people.length;
-  /** Checked only when everyone is selected (no indeterminate state). */
-  const selectAllChecked = allPeopleShared;
-
-  const handlePersonAmountChange = (personId: string, value: string) => {
-    const normalized = normalizeAmountInput(value);
-    if (normalized == null) return;
-    setPersonAmounts(prev => ({
-      ...prev,
-      [personId]: normalized
-    }));
-  };
-
-  const handlePersonAmountBlur = (personId: string) => {
-    setPersonAmounts((prev) => ({
-      ...prev,
-      [personId]: formatAmountInput(prev[personId] || ""),
-    }));
-  };
-
-  const handlePersonPercentChange = (personId: string, value: string) => {
-    setPersonPercents((prev) => ({
-      ...prev,
-      [personId]: value,
-    }));
-  };
+  const setSharedWith = (next: string[]) => updateDraft({ sharedWith: next });
+  const togglePersonInSharedWith = (personId: string) =>
+    setSharedWith(sharedWith.includes(personId) ? sharedWith.filter((id) => id !== personId) : [...sharedWith, personId]);
+  const selectAllChecked = selectablePeople.length > 0 && sharedWith.length === selectablePeople.length;
+  const handlePersonAmountChange = (personId: string, value: string) =>
+    updateDraft({ amounts: { ...draft.amounts, [personId]: value } });
+  const handlePersonPercentChange = (personId: string, value: string) =>
+    updateDraft({ manualPercents: true, percents: { ...percents, [personId]: value } });
 
   const renderBillActions = (
     presentation: "inline" | "floating",
@@ -477,16 +310,16 @@ export default function BillItemsManager({
             type="button"
             variant="outline"
             className={cn("flex-1", inlineButtonClassName, inactiveClassName)}
-            onClick={onCancelEdit}
+            onClick={discardDraft}
             disabled={submitting}
             tabIndex={interactive ? 0 : -1}
           >
-            Cancel
+            {dirty ? "Discard changes" : "Cancel"}
           </ActionButton>
           <ActionButton
             type="button"
             onClick={() => void handleSaveItem()}
-            disabled={people.length === 0 || submitting}
+            disabled={people.length === 0 || submitting || draft.revision !== editingItem.revision}
             className={cn("flex-1", inlineButtonClassName, inactiveClassName)}
             tabIndex={interactive ? 0 : -1}
           >
@@ -523,7 +356,7 @@ export default function BillItemsManager({
   };
 
   return (
-    <div className="space-y-4">
+    <fieldset disabled={submitting} className="min-w-0 space-y-4">
           <div
             key={saveFeedback.sequence}
             className={cn(
@@ -536,8 +369,9 @@ export default function BillItemsManager({
               <Label htmlFor="description">Description</Label>
               <Input
                 id="description"
-                value={newItemDescription}
-                onChange={e => setNewItemDescription(e.target.value)}
+                value={draft.description}
+                onChange={(event) => updateDraft({ description: event.target.value })}
+                aria-invalid={attemptedSave && !draft.description.trim()}
                 placeholder="e.g., Pizza"
               />
             </div>
@@ -549,32 +383,42 @@ export default function BillItemsManager({
                 id="amount"
                 type="text"
                 inputMode="decimal"
-                value={newItemAmount}
-                onChange={(e) => {
-                  const normalized = normalizeAmountInput(e.target.value);
-                  if (normalized != null) setNewItemAmount(normalized);
-                }}
-                onBlur={() => setNewItemAmount(formatAmountInput(newItemAmount))}
-                placeholder="0.00"
+                value={draft.amount}
+                onChange={(event) => updateDraft({ amount: event.target.value })}
+                aria-invalid={amountIsInvalid || (attemptedSave && !totalUnits)}
+                aria-describedby={amountIsInvalid ? "bill-amount-error" : undefined}
+                placeholder={fractionDigits === 0 ? "0" : "0.00"}
               />
+              {amountIsInvalid && <p id="bill-amount-error" className="text-sm text-destructive-action">{amountError}</p>}
             </div>
 
             <CurrencyBottomSheet
               id="currency"
-              value={newItemCurrency}
-              onValueChange={setNewItemCurrency}
+              value={draft.currency}
+              onValueChange={(currency) => updateDraft({ currency })}
               label="Currency"
               usedCurrencyValues={usedCurrencyValues}
             />
 
             <PersonBottomSheet
               id="paidBy"
-              value={newItemPaidBy}
-              onValueChange={setNewItemPaidBy}
-              people={people}
+              value={paidBy?.id ?? ""}
+              onValueChange={(paidBy) => updateDraft({ paidBy })}
+              people={selectablePeople}
               label="Paid by"
               placeholder="Select who paid"
             />
+
+            <div className="space-y-2.5">
+              <Label htmlFor="expense-date">Date</Label>
+              <Input
+                id="expense-date"
+                type="date"
+                className="expense-date-input pe-12"
+                value={draft.date}
+                onChange={(event) => updateDraft({ date: event.target.value })}
+              />
+            </div>
           </div>
 
           {/* Split Mode Selection */}
@@ -586,7 +430,7 @@ export default function BillItemsManager({
               onValueChange={(value) => {
                 if (!value) return;
                 const nextMode = value as SplitMode;
-                setSplitMode(nextMode);
+                updateDraft({ splitMode: nextMode });
                 rememberLastSplitMode(tripId, nextMode);
               }}
               className="flex flex-wrap justify-start gap-2"
@@ -613,8 +457,15 @@ export default function BillItemsManager({
           </div>
 
           <div className="space-y-2.5">
-            <Label>Shared with</Label>
-            <div className="grid grid-cols-1 gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <Label>Shared with</Label>
+              {splitMode === "percentage" && draft.manualPercents && (
+                <Button type="button" variant="outline" size="sm" onClick={() => updateDraft({ manualPercents: false, percents: {} })}>
+                  Split equally
+                </Button>
+              )}
+            </div>
+            <div role="group" aria-label="People sharing this bill" aria-describedby={splitMode !== "equal" ? "split-status" : undefined} className="grid grid-cols-1 gap-3">
               {people.length > 0 && (
                 <div
                   className={cn(
@@ -629,9 +480,9 @@ export default function BillItemsManager({
                     checked={selectAllChecked}
                     onCheckedChange={(c) => {
                       if (c === true) {
-                        selectAllPeople();
+                        setSharedWith(selectablePeople.map((person) => person.id));
                       } else {
-                        clearSharedWith();
+                        setSharedWith([]);
                       }
                     }}
                     className="text-primary"
@@ -650,8 +501,8 @@ export default function BillItemsManager({
                   )}
                 </div>
               )}
-              {people.map((person) => {
-                const included = newItemSharedWith.includes(person.id);
+              {selectablePeople.map((person) => {
+                const included = sharedWith.includes(person.id);
                 return (
                 <div
                   key={person.id}
@@ -688,11 +539,10 @@ export default function BillItemsManager({
                       <Input
                         type="text"
                         inputMode="decimal"
-                        value={personAmounts[person.id] || ""}
+                        value={draft.amounts[person.id] || ""}
                         onChange={(e) =>
                           handlePersonAmountChange(person.id, e.target.value)
                         }
-                        onBlur={() => handlePersonAmountBlur(person.id)}
                         placeholder="0.00"
                         className="h-10 min-h-10 w-36 text-left text-sm tabular-nums"
                         onClick={(e) => e.stopPropagation()}
@@ -702,7 +552,7 @@ export default function BillItemsManager({
                         className="shrink-0 text-sm font-medium tabular-nums text-muted-foreground"
                         aria-hidden
                       >
-                        {getCurrencyByValue(newItemCurrency)?.symbol ?? newItemCurrency}
+                        {getCurrencyByValue(draft.currency)?.symbol ?? draft.currency}
                       </span>
                     </div>
                   )}
@@ -713,18 +563,15 @@ export default function BillItemsManager({
                       onPointerDown={(e) => e.stopPropagation()}
                     >
                       <Input
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="0.01"
-                        value={personPercents[person.id] || ""}
+                        type="text"
+                        inputMode="decimal"
+                        value={percents[person.id] || ""}
                         onChange={(e) =>
                           handlePersonPercentChange(person.id, e.target.value)
                         }
                         placeholder="0"
                         className="h-10 min-h-10 w-24 text-left text-sm tabular-nums"
                         onClick={(e) => e.stopPropagation()}
-                        inputMode="decimal"
                         aria-label={`${person.name} share percent`}
                       />
                       <span
@@ -745,6 +592,36 @@ export default function BillItemsManager({
               )}
             </div>
           </div>
+
+          {splitMode !== "equal" && (
+            <p id="split-status" role="status" className={cn("text-sm font-medium", validSplit ? "text-muted-foreground" : "text-destructive-action")}>
+              {splitStatus}
+            </p>
+          )}
+          <InfoCallout>
+            {paidBy ? `${paidBy.name} paid` : "Choose who paid"} · {sharedWith.length}{" "}
+            {sharedWith.length === 1 ? "person" : "people"} splitting
+          </InfoCallout>
+          {dirty && !editingItem && (
+            <div className="flex justify-end">
+              <Button type="button" variant="ghost" size="sm" disabled={submitting} onClick={discardDraft}>Discard draft</Button>
+            </div>
+          )}
+          {editingItem && draft.revision !== editingItem.revision && (
+            <p role="status" className="text-sm text-destructive-action">
+              This bill changed elsewhere. Review the latest version in History before editing it again.
+            </p>
+          )}
+          {attemptedSave && (!draft.description.trim() || !totalUnits || !paidBy || !sharedWith.length || !validSplit || !draft.date) && (
+            <p role="alert" className="text-sm text-destructive-action">
+              {!draft.description.trim() ? "Enter a description."
+                : !totalUnits ? amountError
+                : !paidBy ? "Choose who paid."
+                : !draft.date ? "Choose an expense date."
+                : !sharedWith.length ? "Select at least one person to split with."
+                : splitStatus}
+            </p>
+          )}
 
           <div
             ref={inlineActionsRef}
@@ -783,6 +660,6 @@ export default function BillItemsManager({
               {renderBillActions("floating", !inlineActionsVisible)}
             </div>
           </TripFloatingActionBar>
-        </div>
+        </fieldset>
   );
 }

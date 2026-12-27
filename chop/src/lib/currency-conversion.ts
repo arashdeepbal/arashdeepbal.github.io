@@ -1,5 +1,5 @@
 import { getCurrencyFractionDigits } from "@/lib/format-amount";
-import type { BillItem, PersonSplit } from "@/types";
+import type { BillItem } from "@/types";
 
 export type CurrencyConversionRate = {
   sourceAmount: string;
@@ -23,7 +23,7 @@ function isPositiveDecimal(value: unknown): value is string {
   const amount = typeof value === "string" ? Number(value.trim()) : NaN;
   return (
     typeof value === "string" &&
-    /^\d*(?:\.\d+)?$/.test(value.trim()) &&
+    /^\d{0,10}(?:\.\d{1,10})?$/.test(value.trim()) &&
     Number.isFinite(amount) &&
     amount > 0
   );
@@ -118,66 +118,4 @@ export function convertCurrencyAmount(
   return Number.isFinite(convertedAmount)
     ? roundCurrencyAmount(convertedAmount, settings.baseCurrency)
     : null;
-}
-
-function convertSplits(
-  splits: PersonSplit[] | undefined,
-  total: number,
-  currency: string,
-  settings: CurrencyConversionSettings,
-) {
-  if (!splits?.length) return undefined;
-  const convertedTotal = convertCurrencyAmount(total, currency, settings);
-  if (convertedTotal == null) return undefined;
-  const converted = splits.map((split) => ({
-    ...split,
-    amount: convertCurrencyAmount(split.amount, currency, settings) ?? 0,
-  }));
-  const convertedSum = converted.reduce((sum, split) => sum + split.amount, 0);
-  const finalSplit = converted.at(-1);
-  if (finalSplit) {
-    finalSplit.amount = roundCurrencyAmount(
-      finalSplit.amount + (convertedTotal - convertedSum),
-      settings.baseCurrency,
-    );
-  }
-  return converted;
-}
-
-/** Convert every expense and payment into the trip's agreed settlement currency. */
-export function convertTripBalancesToBase({
-  billItems,
-  settlements,
-  settings,
-}: {
-  billItems: BillItem[];
-  settlements: SettlementRecord[];
-  settings: CurrencyConversionSettings;
-}) {
-  const convertedBillItems = billItems.map((item) => {
-    const amount = convertCurrencyAmount(item.amount, item.currency, settings);
-    if (amount == null) return item;
-    return {
-      ...item,
-      amount,
-      currency: settings.baseCurrency,
-      personSplits: convertSplits(
-        item.personSplits,
-        item.amount,
-        item.currency,
-        settings,
-      ),
-    };
-  });
-  const convertedSettlements = settlements.map((settlement) => {
-    const amount = convertCurrencyAmount(
-      settlement.amount,
-      settlement.currency,
-      settings,
-    );
-    return amount == null
-      ? settlement
-      : { ...settlement, amount, currency: settings.baseCurrency };
-  });
-  return { billItems: convertedBillItems, settlements: convertedSettlements };
 }

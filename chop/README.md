@@ -1,28 +1,28 @@
 # Chop Chop
 
-Chop Chop is a mobile-first bill-splitting app for trips and shared expenses. A group can create a trip, invite others with a six-digit access code or link, add expenses, choose how each item is split, and record settlements.
+Chop Chop is a mobile-first bill-splitting app for trips and shared expenses. A group can create a trip, invite others with an access code or link, add expenses, choose how each item is split, and record payments.
 
-> Project status: working design prototype. The app persists real data in Supabase, but its current public-access model is not suitable for private or sensitive financial information.
+> The current source uses trip invitations and a shared Supabase ledger. Read the rollout instructions before updating an existing Supabase project.
 
 ## What it does
 
-- Creates a shared trip with a six-digit access code.
-- Lets anyone with the code or trip URL join the same workspace.
-- Adds, edits, and removes participants with generated animal avatars.
+- Creates a shared trip and a private invitation.
+- Lets invited people join with a link or access code and keeps access on their browser.
+- Adds, edits, archives, and restores participants with generated animal avatars.
 - Adds, edits, and deletes expenses with a payer, date, currency, and included participants.
 - Splits an item equally, by exact amount, or by percentage.
 - Calculates who owes whom independently for each currency.
 - Groups multiple currencies owed between the same two people into one summary card.
-- Records settlements and shows expenses and settlements in a combined history.
-- Searches and filters longer histories by entry type, participant, currency, and date.
+- Records full or partial payments and shows them with expenses in History.
+- Searches by expense, person, or currency and filters History by entry type.
 - Remembers up to five recently opened trips on the current device.
 - Shares or copies the trip URL and access code.
 
-Currency values are kept separate; the app does not convert between currencies or fetch exchange rates.
+Currencies are separate by default. A trip can use manually agreed rates to calculate payment balances. Rates used for a recorded payment are locked, and currencies awaiting a rate stay separate.
 
 ## Product flow
 
-1. Create a trip on the landing page, or join one with its six-digit code.
+1. Reopen a recent trip, or use the Create a trip and Join a trip controls on the landing page.
 2. Add at least one participant during first-run onboarding.
 3. Add bill items and choose the payer and split method.
 4. Review the computed transfers in **Summary**.
@@ -64,9 +64,9 @@ The trip workspace has five sections: **Bill**, **Summary**, **Participants**, *
 - `bill_item_shares` links each bill item to its included participants.
 - `individual_settlements` records a payment from one participant to another.
 
-The frontend loads a trip into React state and writes changes directly through `src/services/database.ts`. For the summary, it calculates each participant's net balance per currency, applies recorded settlements, and greedily matches debtors with creditors. Percentage splits use a largest-remainder calculation so the stored amounts add up to the expense total at the selected currency's precision.
+The frontend loads one versioned trip snapshot through a Supabase database function. Trip members can edit the ledger through transactional functions. Payment confirmations check the latest balance and use a request ID so retries cannot create another payment. Archived participants remain in bills and payments. Undoing a payment removes it from active history and keeps its request ID to prevent a retry from recording it again.
 
-`person_splits` stores the resulting per-person amounts, not the original UI split mode. Reopening a saved custom or percentage allocation therefore presents the persisted values as **By amount**. The add-expense form remembers its last selected split mode separately on the current device for each trip.
+The bill form keeps add and edit drafts separately in the browser tab. New bills store the original split mode and percentage inputs. Legacy custom bills with amounts alone reopen as **By amount**. Calendar dates are stored separately from the original timestamps so a backdated expense stays on its chosen date.
 
 ## Tech stack
 
@@ -94,7 +94,7 @@ npm ci
 npm run dev
 ```
 
-Vite serves the app at [http://localhost:8080](http://localhost:8080).
+Vite serves the app at [http://localhost:8080/chop/](http://localhost:8080/chop/).
 
 ### Available commands
 
@@ -117,30 +117,23 @@ npx tsc --noEmit -p tsconfig.app.json
 npm run build
 ```
 
-As of the July 22, 2026 sanity run, lint, all 21 unit tests, strict TypeScript checking, the production build, the production preview routes, and `npm audit --omit=dev` pass.
-
 ## Supabase setup
 
-The checked-in client currently connects to the existing hosted Supabase project using the URL and publishable key in `src/integrations/supabase/client.ts`, so no environment variables are required to run the existing prototype.
+For local development, start a disposable Supabase project with the migrations under `supabase/migrations/` applied. The checked-in local config enables Supabase anonymous sign-ins. Set the local project URL and publishable key in `.env.local`:
 
-To use a different Supabase project:
+```dotenv
+VITE_SUPABASE_URL=http://127.0.0.1:54321
+VITE_SUPABASE_PUBLISHABLE_KEY=your-local-publishable-key
+```
 
-1. Create a Supabase project.
-2. Apply every SQL file in `supabase/migrations/` in filename order, using the Supabase CLI or SQL editor.
-3. Update the URL and publishable client key in `src/integrations/supabase/client.ts`, or refactor the client to read your own Vite environment variables.
-4. Regenerate `src/integrations/supabase/types.ts` after changing the schema.
+The default URL in `src/integrations/supabase/client.ts` is the existing hosted project. Use an isolated database when testing new migrations. Run the checks in `supabase/tests/ledger-regression.sql` against a migrated PostgreSQL test database as a database administrator. The test rolls back its fixtures.
 
-Never put a Supabase `service_role` key or another server secret in this frontend.
+### Updating an existing project
 
-### Access and privacy warning
-
-The migrations enable Row Level Security but define public `FOR ALL` policies on every table. There is no user authentication or trip-level authorization. Anyone who can query the Supabase project can read or change trip data; knowing the six-digit access code is not an enforced security boundary.
-
-Before treating this as a production app, add authentication and restrictive policies that authorize access per trip. Until then, use only disposable, non-sensitive data.
-
-### Personal-use decision
-
-This project intentionally accepts public database access for a small, trusted group of friends. Do not store sensitive personal or financial information, and revisit authentication plus restrictive policies before sharing it more broadly.
+- Back up the existing database. Test the migration and anonymous sign-in on a separate Supabase project first.
+- Enable anonymous sign-ins on the target project and coordinate the frontend release with the ledger migration. An old frontend expects direct table access, while the updated frontend uses the ledger functions.
+- The migration keeps existing trips and ledger records and replaces publicly readable trip IDs with membership checks. It generates an invite for each legacy trip. A project administrator retrieves each invite from `chop_private.trip_invites` in the database and gives it to an authorized participant through a private channel. Anyone on a legacy trip opens it once with the new invitation, then they can reopen it from Recent trips. Use `/chop/#invite=<access-code>` when sending a link.
+- The app saves access in the browser session and trusts people who have the trip invitation. Keep the invite for device changes or cleared browser data. Use the public publishable key in the browser.
 
 ## Deployment
 

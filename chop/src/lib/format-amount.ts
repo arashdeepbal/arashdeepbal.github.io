@@ -13,25 +13,19 @@ export function formatAmount(value: number | null | undefined): string {
     : "";
 }
 
-const currencyFractionDigits = new Map<string, number>();
+// Keep the app and ledger API on the same precisions across browser ICU versions.
+const wholeUnitCurrencies = new Set([
+  "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF",
+  "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF",
+]);
+const threeDigitCurrencies = new Set(["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"]);
 
 /** Return the ISO 4217 minor-unit precision for a stored currency value. */
 export function getCurrencyFractionDigits(currencyValue: string): number {
-  const cached = currencyFractionDigits.get(currencyValue);
-  if (cached != null) return cached;
-
   const iso = getCurrencyByValue(currencyValue)?.iso ?? currencyValue;
-  let digits = 2;
-  try {
-    digits = new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: iso,
-    }).resolvedOptions().maximumFractionDigits ?? 2;
-  } catch {
-    // Preserve the existing two-decimal convention for unknown legacy values.
-  }
-  currencyFractionDigits.set(currencyValue, digits);
-  return digits;
+  if (wholeUnitCurrencies.has(iso)) return 0;
+  if (threeDigitCurrencies.has(iso)) return 3;
+  return iso === "CLF" || iso === "UYW" ? 4 : 2;
 }
 
 /** Format a stored value with thousands separators and its currency's precision. */
@@ -60,6 +54,37 @@ export function parseAmountInput(value: string): number {
 export function normalizeAmountInput(value: string): string | null {
   const normalized = value.replace(/,/g, "").trim();
   return /^\d*(?:\.\d*)?$/.test(normalized) ? normalized : null;
+}
+
+/** Normalize a typed amount without guessing how an ambiguous separator was used. */
+export function normalizeBillAmount(value: string): string | null {
+  const text = value.trim().replace(/[\u00a0\u202f]/g, " ");
+  if (/^\d*(?:\.\d*)?$/.test(text)) return text;
+  if (/^\d{1,3}(?: \d{3})+(?:[.,]\d*)?$/.test(text)) {
+    return text.replace(/ /g, "").replace(",", ".");
+  }
+  if (/^\d{1,3}(?:,\d{3})+\.\d*$/.test(text) || /^\d{1,3}(?:,\d{3}){2,}$/.test(text)) {
+    return text.replace(/,/g, "");
+  }
+  if (/^\d{1,3}(?:\.\d{3})+,\d*$/.test(text)) {
+    return text.replace(/\./g, "").replace(",", ".");
+  }
+  if (/^\d*,\d*$/.test(text)) {
+    const [whole, fraction] = text.split(",");
+    if (whole.length > 0 && whole.length <= 3 && fraction.length === 3) return null;
+    return `${whole}.${fraction}`;
+  }
+  return null;
+}
+
+/** Parse a decimal into exact minor units, enforcing the requested precision. */
+export function amountInMinorUnits(value: string, digits: number): number | null {
+  const normalized = normalizeBillAmount(value);
+  if (!normalized || !/\d/.test(normalized)) return null;
+  const [whole, fraction = ""] = normalized.split(".");
+  if (fraction.length > digits) return null;
+  const units = Number(whole + fraction.padEnd(digits, "0"));
+  return Number.isSafeInteger(units) && units <= 99_999_999 * 10 ** digits ? units : null;
 }
 
 /** Add thousands separators to an editable price without forcing trailing zeroes. */

@@ -9,13 +9,16 @@ import { IconWarningTriangle } from "@/components/icons/more-action-icons";
 import { BillItem, Person } from "@/types";
 import { toast } from "@/lib/app-toast";
 import { IndividualSettlement } from "@/services/database";
-import { formatCurrencyAmount } from "@/lib/format-amount";
+import { amountInMinorUnits, formatCurrencyAmount, getCurrencyFractionDigits } from "@/lib/format-amount";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { InfoCallout } from "@/components/ui/info-callout";
+import { BalanceChangedError, type PaymentRequest } from "@/hooks/use-trip-workspace";
 import { REMOVED_PARTICIPANT_LABEL } from "@/lib/participant-avatar";
 import { calculateDebtGroups } from "@/lib/calculate-debt-groups";
 import { ParticipantIdentity } from "@/components/ParticipantIdentity";
 import { SectionHeading } from "@/components/section-heading";
 import { IllustratedState } from "@/components/IllustratedState";
-import { ThemeImage } from "@/components/theme-image";
 import {
   getSettlementRequestMessage,
   shareSettlementRequest,
@@ -34,12 +37,7 @@ interface BillSummaryProps {
   billItems: BillItem[];
   people: Person[];
   settlements: IndividualSettlement[];
-  onSettleIndividual?: (
-    fromPersonId: string,
-    toPersonId: string,
-    currency: string,
-    amount: number,
-  ) => Promise<IndividualSettlement>;
+  onSettleIndividual?: (payment: PaymentRequest) => Promise<IndividualSettlement>;
   onRemoveSettlement?: (settlementId: string) => Promise<void>;
   /** True when there is at least one debtor→creditor line to show (drives trip header title). */
   onDebtSplitsChange?: (hasDebts: boolean) => void;
@@ -57,12 +55,9 @@ export default function BillSummary({
   onDebtSplitsChange,
 }: BillSummaryProps) {
   const [settlingItems, setSettlingItems] = useState<Set<string>>(new Set());
-  const [settlementToConfirm, setSettlementToConfirm] = useState<{
-    fromPersonId: string;
-    toPersonId: string;
-    currency: string;
-    amount: number;
-  } | null>(null);
+  const [settlementToConfirm, setSettlementToConfirm] = useState<Omit<PaymentRequest, "amount"> | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentError, setPaymentError] = useState("");
   const tripCurrencies = useMemo(
     () => getTripCurrencies(billItems, settlements),
     [billItems, settlements],
@@ -83,14 +78,11 @@ export default function BillSummary({
         billItems,
         people,
         settlements,
-        currencyConversion: hasCompleteCurrencyConversion
-          ? currencyConversion
-          : null,
+        currencyConversion,
       }),
     [
       billItems,
       currencyConversion,
-      hasCompleteCurrencyConversion,
       people,
       settlements,
     ],
@@ -140,22 +132,16 @@ export default function BillSummary({
       });
     }
   };
-  const handleIndividualSettle = async (fromPersonId: string, toPersonId: string, currency: string, amount: number) => {
-    const settleKey = `${fromPersonId}-${toPersonId}-${currency}`;
-    if (settlingItems.has(settleKey)) return;
+  const handleIndividualSettle = async (payment: PaymentRequest) => {
+    const settleKey = `${payment.fromPersonId}-${payment.toPersonId}-${payment.currency}`;
+    if (settlingItems.has(settleKey) || !onSettleIndividual) return;
     setSettlingItems(prev => new Set(prev).add(settleKey));
     try {
-      if (!onSettleIndividual) return;
-      const settlement = await onSettleIndividual(
-        fromPersonId,
-        toPersonId,
-        currency,
-        amount,
-      );
-      toast.success("Settlement recorded", {
+      const settlement = await onSettleIndividual(payment);
+      toast.success("Payment recorded", {
         id: settleKey,
         duration: 5000,
-        description: "The balance has been moved to Settled.",
+        description: payment.amount < payment.displayedBalance ? "The remaining amount is still pending." : undefined,
         action: onRemoveSettlement
           ? {
               label: "Undo",
@@ -170,8 +156,13 @@ export default function BillSummary({
           : undefined,
       });
     } catch (error) {
-      console.error("Error settling individual debt:", error);
-      toast.error("Failed to record settlement", { id: settleKey });
+      if (error instanceof BalanceChangedError) {
+        toast.error(error.message, { id: settleKey });
+        setSettlementToConfirm(null);
+      } else {
+        setPaymentError("Couldn’t record the payment. Please try again.");
+      }
+      throw error;
     } finally {
       setSettlingItems(prev => {
         const newSet = new Set(prev);
@@ -185,9 +176,8 @@ export default function BillSummary({
       <IllustratedState
         className="gap-4 py-8"
         illustration={
-          <ThemeImage
-            src={`${import.meta.env.BASE_URL}summary-empty.png`}
-            darkSrc={`${import.meta.env.BASE_URL}summary-empty-dark.webp`}
+          <img
+            src={`${import.meta.env.BASE_URL}illustrations/summary-empty.webp`}
             alt=""
             width={240}
             height={134}
@@ -214,7 +204,7 @@ export default function BillSummary({
         >
           <IconWarningTriangle className="size-5 shrink-0 text-amber-700 dark:text-amber-300" />
           <p className="min-w-0 flex-1 leading-relaxed">
-            A new currency was added. Set up conversion to settle in {settlementCurrencyLabel}.
+            Currencies without a rate stay separate. Existing rates still apply for {settlementCurrencyLabel}.
           </p>
           <Button
             type="button"
@@ -226,9 +216,9 @@ export default function BillSummary({
           </Button>
         </section>
       ) : hasCompleteCurrencyConversion && currencyConversion ? (
-        <p className="rounded-lg bg-muted/45 px-3 py-2 text-sm text-muted-foreground">
-          Settling in {settlementCurrencyLabel} using your group’s agreed rates.
-        </p>
+        <InfoCallout>
+          Settling in <strong className="font-semibold">{settlementCurrencyLabel}</strong> using your group’s agreed rates.
+        </InfoCallout>
       ) : null}
       {debtsByPersonPair.length > 0 ? (
         <section
@@ -309,20 +299,24 @@ export default function BillSummary({
                                 Share
                               </Button>
                               <Button
-                                onClick={() =>
+                                onClick={() => {
+                                  setPaymentAmount(String(amount.amount));
+                                  setPaymentError("");
                                   setSettlementToConfirm({
+                                    requestId: crypto.randomUUID(),
                                     fromPersonId: split.fromPerson,
                                     toPersonId: split.toPerson,
                                     currency: amount.currency,
-                                    amount: amount.amount,
-                                  })
-                                }
+                                    displayedBalance: amount.amount,
+                                  });
+                                }}
+                                aria-label={`Paid: mark ${getCurrencyByValue(amount.currency)?.iso ?? amount.currency} ${formatCurrencyAmount(amount.amount, amount.currency)} from ${fromPerson?.name ?? REMOVED_PARTICIPANT_LABEL} to ${toPerson?.name ?? REMOVED_PARTICIPANT_LABEL} as paid`}
                                 disabled={isSettling}
                                 size="sm"
                                 className="gap-1.5"
                               >
                                 <IconSettleCheck className="size-4" />
-                                {isSettling ? "Settling..." : "Settle"}
+                                {isSettling ? "Saving…" : "Paid"}
                               </Button>
                             </div>
                           </div>
@@ -339,9 +333,8 @@ export default function BillSummary({
         <IllustratedState
           className="gap-4 py-6"
           illustration={
-            <ThemeImage
-              src={`${import.meta.env.BASE_URL}summary-all-settled-trip.webp`}
-              darkSrc={`${import.meta.env.BASE_URL}summary-all-settled-trip-dark.webp`}
+            <img
+              src={`${import.meta.env.BASE_URL}illustrations/summary-settled.webp`}
               alt=""
               width={180}
               height={180}
@@ -415,38 +408,49 @@ export default function BillSummary({
         onOpenChange={(open) => {
           if (!open) setSettlementToConfirm(null);
         }}
-        title="Settle this balance?"
-        description={
-          settlementToConfirm ? (
-            <>
-              Record that{" "}
-              <span className="font-medium text-foreground">
-                {getPersonById(settlementToConfirm.fromPersonId)?.name ??
-                  REMOVED_PARTICIPANT_LABEL}
-              </span>{" "}
-              paid{" "}
-              <span className="font-medium text-foreground">
-                {getPersonById(settlementToConfirm.toPersonId)?.name ??
-                  REMOVED_PARTICIPANT_LABEL}
-              </span>{" "}
-              {settlementToConfirm.currency}{" "}
-              {formatCurrencyAmount(
-                settlementToConfirm.amount,
-                settlementToConfirm.currency,
-              )}. You can undo this from History.
-            </>
-          ) : null
-        }
-        confirmLabel="Settle balance"
+        title="Mark as paid?"
+        description={settlementToConfirm ? (
+          <div className="space-y-4">
+            <InfoCallout>
+              {getPersonById(settlementToConfirm.fromPersonId)?.name ?? REMOVED_PARTICIPANT_LABEL} owes{" "}
+              {getPersonById(settlementToConfirm.toPersonId)?.name ?? REMOVED_PARTICIPANT_LABEL}{" "}
+              <strong className="font-semibold">
+                {getCurrencyByValue(settlementToConfirm.currency)?.iso ?? settlementToConfirm.currency}{" "}
+                {formatCurrencyAmount(settlementToConfirm.displayedBalance, settlementToConfirm.currency)}
+              </strong>.
+            </InfoCallout>
+            <div className="space-y-2">
+              <Label htmlFor="record-payment-amount">Amount paid</Label>
+              <Input
+                id="record-payment-amount"
+                inputMode="decimal"
+                value={paymentAmount}
+                onChange={(event) => {
+                  setPaymentAmount(event.target.value);
+                  setPaymentError("");
+                }}
+                aria-invalid={Boolean(paymentError)}
+                aria-describedby="payment-amount-hint"
+              />
+              <p id="payment-amount-hint" className="text-sm">
+                {paymentError ? <span role="alert" className="text-destructive-action">{paymentError}</span>
+                  : "Enter the amount received. Any remaining balance stays pending."}
+              </p>
+            </div>
+          </div>
+        ) : null}
+        confirmLabel="Paid"
         confirmVariant="default"
         onConfirm={async () => {
           if (!settlementToConfirm) return;
-          await handleIndividualSettle(
-            settlementToConfirm.fromPersonId,
-            settlementToConfirm.toPersonId,
-            settlementToConfirm.currency,
-            settlementToConfirm.amount,
-          );
+          const digits = getCurrencyFractionDigits(settlementToConfirm.currency);
+          const units = amountInMinorUnits(paymentAmount, digits);
+          const amount = (units ?? 0) / 10 ** digits;
+          if (amount <= 0 || amount > settlementToConfirm.displayedBalance) {
+            setPaymentError("Enter a valid amount greater than zero and no more than the balance.");
+            throw new Error("Invalid payment amount");
+          }
+          await handleIndividualSettle({ ...settlementToConfirm, amount });
         }}
       />
     </div>

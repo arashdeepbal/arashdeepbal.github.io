@@ -10,11 +10,10 @@ import { SelectionBottomSheet } from "@/components/bottom-sheet-layout";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SectionHeading } from "@/components/section-heading";
-import { TRIP_ACCESS_GUIDANCE } from "@/lib/trip-access-guidance";
 import { toast } from "@/lib/app-toast";
 import { cn } from "@/lib/utils";
 import { Check } from "lucide-react";
-import { copyText, shareTrip } from "@/lib/share-trip";
+import { copyText, getTripInviteUrl, shareTrip } from "@/lib/share-trip";
 import { FeedbackIcon } from "@/components/FeedbackIcon";
 import { useTransientFeedback } from "@/hooks/use-transient-feedback";
 import { THEME_MODES, type ThemeMode } from "@/lib/theme";
@@ -25,7 +24,6 @@ import type { BillItem, Person } from "@/types";
 import type { IndividualSettlement } from "@/services/database";
 import {
   getTripCurrencies,
-  isCurrencyConversionComplete,
   type CurrencyConversionSettings,
 } from "@/lib/currency-conversion";
 import { getCurrencyByValue } from "@/lib/currencies";
@@ -37,8 +35,31 @@ const moreMenuListItemClass = cn(
   "focus-visible:bg-muted/40"
 );
 
+const accessCards = [
+  {
+    title: "No sign-up needed",
+    description: "No email or password required.",
+    illustration: "access-no-sign-up.webp",
+  },
+  {
+    title: "Join with an invite",
+    description: "Use a link or code. Your browser remembers your access.",
+    illustration: "access-join-invite.webp",
+  },
+  {
+    title: "Keep your invite",
+    description: "Save the link for a new device or if you clear browser data.",
+    illustration: "access-keep-link.webp",
+  },
+  {
+    title: "Share with care",
+    description: "People you invite can view and edit the trip. Share with people you trust.",
+    illustration: "access-share-trusted.webp",
+  },
+] as const;
+
 interface MoreTabPanelProps {
-  eventId: string;
+  inviteCode: string;
   tripName: string;
   people: Person[];
   billItems: BillItem[];
@@ -53,7 +74,7 @@ interface MoreTabPanelProps {
 }
 
 export default function MoreTabPanel({
-  eventId,
+  inviteCode,
   tripName,
   people,
   billItems,
@@ -74,33 +95,26 @@ export default function MoreTabPanel({
     () => getTripCurrencies(billItems, settlements),
     [billItems, settlements],
   );
-  const hasCompleteCurrencyConversion = isCurrencyConversionComplete(
-    currencyConversion,
-    tripCurrencies,
-  );
   const pendingPaymentCount = useMemo(
     () =>
       calculateDebtGroups({
         billItems,
         people,
         settlements,
-        currencyConversion: hasCompleteCurrencyConversion ? currencyConversion : null,
+        currencyConversion,
       }).reduce(
         (count, group) => count + group.amounts.length,
         0,
       ),
-    [billItems, currencyConversion, hasCompleteCurrencyConversion, people, settlements],
+    [billItems, currencyConversion, people, settlements],
   );
   const keepCurrenciesLabel =
     tripCurrencies.length === 2 ? "Keep both currencies" : "Keep all currencies";
-  const tripUrl = new URL(
-    `bill/${eventId}`,
-    `${window.location.origin}${import.meta.env.BASE_URL}`,
-  ).toString();
+  const tripUrl = getTripInviteUrl(inviteCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
 
   const copyAccessCode = async () => {
     try {
-      await copyText(eventId);
+      await copyText(inviteCode);
       copyFeedback.trigger();
       toast.success("Access code copied", { id: "more-copy-access-code" });
     } catch {
@@ -211,12 +225,6 @@ export default function MoreTabPanel({
                 </FeedbackIcon>
                 <span className="text-foreground">Copy access code</span>
               </span>
-              <span
-                className="max-w-[min(12rem,45%)] shrink-0 truncate text-right text-base font-normal italic tabular-nums tracking-wide text-muted-foreground"
-                title={eventId}
-              >
-                {eventId}
-              </span>
             </Button>
           </li>
           <li>
@@ -286,25 +294,27 @@ export default function MoreTabPanel({
         </div>
       </SelectionBottomSheet>
 
-      <section className="space-y-2" aria-labelledby="more-good-to-know-heading">
-        <SectionHeading id="more-good-to-know-heading">
+      <section className="space-y-3" aria-labelledby="more-access-sharing-heading">
+        <SectionHeading id="more-access-sharing-heading">
           Access and sharing
         </SectionHeading>
-        <ul className="m-0 flex w-full list-none flex-col divide-y divide-border p-0">
-          {TRIP_ACCESS_GUIDANCE.map(
-            (message) => (
-              <li
-                key={message}
-                className="flex items-start gap-3 py-2 text-base font-normal leading-relaxed text-foreground"
-              >
-                <Check
-                  className="mt-0.5 h-5 w-5 shrink-0 stroke-[2.5] text-primary"
-                  aria-hidden
+        <ul className="m-0 grid list-none grid-cols-2 gap-3 p-0">
+          {accessCards.map(({ title, description, illustration }) => (
+            <Card key={illustration} asChild variant="subtle" className="min-w-0 rounded-2xl bg-muted/30 p-3 sm:p-4">
+              <li>
+                <img
+                  src={`${import.meta.env.BASE_URL}illustrations/${illustration}`}
+                  alt=""
+                  width={72}
+                  height={72}
+                  className="mb-2 size-16 object-contain sm:size-[4.5rem]"
+                  decoding="async"
                 />
-                <span>{message}</span>
+                <h3 className="text-base font-semibold leading-snug text-foreground">{title}</h3>
+                <p className="mt-1 text-sm leading-snug text-muted-foreground">{description}</p>
               </li>
-            ),
-          )}
+            </Card>
+          ))}
         </ul>
       </section>
     </div>
