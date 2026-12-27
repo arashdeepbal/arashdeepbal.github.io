@@ -13,7 +13,8 @@ import { SectionHeading } from "@/components/section-heading";
 import { toast } from "@/lib/app-toast";
 import { cn } from "@/lib/utils";
 import { Check } from "lucide-react";
-import { copyText, getTripInviteUrl, shareTrip } from "@/lib/share-trip";
+import { copyText, getTripAccessUrl, hasShareableTripCode, shareTrip } from "@/lib/share-trip";
+import { usesTripInvites } from "@/lib/trip-access-mode";
 import { FeedbackIcon } from "@/components/FeedbackIcon";
 import { useTransientFeedback } from "@/hooks/use-transient-feedback";
 import { THEME_MODES, type ThemeMode } from "@/lib/theme";
@@ -42,18 +43,20 @@ const accessCards = [
     illustration: "access-no-sign-up.webp",
   },
   {
-    title: "Join with an invite",
-    description: "Use a link or code. Your browser remembers your access.",
+    title: "Join by link or code",
+    description: usesTripInvites
+      ? "Use a link or code. Your browser remembers your access."
+      : "Open the trip link or enter its six-digit code.",
     illustration: "access-join-invite.webp",
   },
   {
-    title: "Keep your invite",
-    description: "Save the link for a new device or if you clear browser data.",
+    title: "Keep the trip link",
+    description: "Save the link to open the trip on another device.",
     illustration: "access-keep-link.webp",
   },
   {
     title: "Share with care",
-    description: "People you invite can view and edit the trip. Share with people you trust.",
+    description: "Anyone with the link or code can view and edit the trip.",
     illustration: "access-share-trusted.webp",
   },
 ] as const;
@@ -110,7 +113,7 @@ export default function MoreTabPanel({
   );
   const keepCurrenciesLabel =
     tripCurrencies.length === 2 ? "Keep both currencies" : "Keep all currencies";
-  const tripUrl = getTripInviteUrl(inviteCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
+  const tripUrl = getTripAccessUrl(inviteCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
 
   const copyAccessCode = async () => {
     try {
@@ -212,7 +215,7 @@ export default function MoreTabPanel({
               </Button>
             </li>
           ) : null}
-          <li>
+          {hasShareableTripCode(inviteCode) && <li>
             <Button
               type="button"
               variant="ghost"
@@ -226,7 +229,7 @@ export default function MoreTabPanel({
                 <span className="text-foreground">Copy access code</span>
               </span>
             </Button>
-          </li>
+          </li>}
           <li>
             <Button
               type="button"

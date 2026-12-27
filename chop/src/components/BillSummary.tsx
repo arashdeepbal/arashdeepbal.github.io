@@ -8,7 +8,7 @@ import { IconSettleCheck } from "@/components/icons/settle-check-icon";
 import { IconWarningTriangle } from "@/components/icons/more-action-icons";
 import { BillItem, Person } from "@/types";
 import { toast } from "@/lib/app-toast";
-import { IndividualSettlement } from "@/services/database";
+import { type IndividualSettlement, TripAmountPrecisionError } from "@/services/database";
 import { amountInMinorUnits, formatCurrencyAmount, getCurrencyFractionDigits } from "@/lib/format-amount";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -160,7 +160,9 @@ export default function BillSummary({
         toast.error(error.message, { id: settleKey });
         setSettlementToConfirm(null);
       } else {
-        setPaymentError("Couldn’t record the payment. Please try again.");
+        setPaymentError(error instanceof TripAmountPrecisionError
+          ? error.message
+          : "Couldn’t record the payment. Please try again.");
       }
       throw error;
     } finally {

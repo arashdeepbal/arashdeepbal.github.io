@@ -123,8 +123,11 @@ export default function CurrencyConversion() {
           variant="compact-back"
         />
         <p className="pt-8 text-sm text-muted-foreground">
-          {loadError ? "Open this trip with a valid invitation first."
-            : "Add bills or payments in two currencies to set a settlement currency."}
+          {loadError === "not-found"
+            ? "Open the trip from its shared link first."
+            : loadError === "unavailable"
+              ? "Couldn’t load the trip. Check your connection and try again."
+              : "Add bills or payments in two currencies to set a settlement currency."}
         </p>
       </main>
     );

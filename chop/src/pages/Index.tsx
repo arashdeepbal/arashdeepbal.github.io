@@ -22,7 +22,8 @@ import {
   FloatingActionButton,
   TripFloatingActionBar,
 } from "@/components/trip-floating-action-bar";
-import { isConflict } from "@/services/database";
+import { isConflict, TripAmountPrecisionError } from "@/services/database";
+import { usesTripInvites } from "@/lib/trip-access-mode";
 import { useTripWorkspace, type PaymentRequest } from "@/hooks/use-trip-workspace";
 import {
   forgetRecentTrip,
@@ -304,7 +305,7 @@ export default function Index() {
       await addBill(item);
     } catch (error) {
       console.error('Error adding bill item:', error);
-      toast.error("Failed to add bill item", { id: "bill-save" });
+      toast.error(error instanceof TripAmountPrecisionError ? error.message : "Failed to add bill item", { id: "bill-save" });
       throw error;
     }
   };
@@ -328,7 +329,7 @@ export default function Index() {
       console.error("Error updating bill item:", error);
       toast.error(isConflict(error)
         ? "This bill changed. Review the latest version in History."
-        : "Failed to update expense", { id: "expense-update" });
+        : error instanceof TripAmountPrecisionError ? error.message : "Failed to update expense", { id: "expense-update" });
       throw error;
     }
   };
@@ -381,17 +382,19 @@ export default function Index() {
                 />
               ) : undefined
             }
-            title={tripWasNotFound ? "Trip invitation needed" : "Couldn’t load this trip"}
+            title={tripWasNotFound ? (usesTripInvites ? "Trip invitation needed" : "Trip not found") : "Couldn’t load this trip"}
             titleAs="h1"
             description={
               tripWasNotFound
-                ? "Use an invitation from someone on the trip to open it on this device."
+                ? (usesTripInvites
+                  ? "Use an invitation from someone on the trip to open it on this device."
+                  : "Check the trip link or six-digit code and try again.")
                 : "Check your connection and try again. No trip information was changed."
             }
             actions={
               <>
               <Button type="button" onClick={() => navigate(tripWasNotFound ? "/?join=1" : "/", { replace: true })}>
-                {tripWasNotFound ? "Use an invitation" : "Go to home"}
+                {tripWasNotFound ? (usesTripInvites ? "Use an invitation" : "Join a trip") : "Go to home"}
               </Button>
               <Button type="button" variant="outline" onClick={() => void reload()}>
                 Try again

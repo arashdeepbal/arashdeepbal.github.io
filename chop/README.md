@@ -7,7 +7,7 @@ Chop Chop is a mobile-first bill-splitting app for trips and shared expenses. A 
 ## What it does
 
 - Creates a shared trip and a private invitation.
-- Lets invited people join with a link or access code and keeps access on their browser.
+- Opens trips by link or six-digit code and lists recently opened trips on the device.
 - Adds, edits, archives, and restores participants with generated animal avatars.
 - Adds, edits, and deletes expenses with a payer, date, currency, and included participants.
 - Splits an item equally, by exact amount, or by percentage.
@@ -64,7 +64,7 @@ The trip workspace has five sections: **Bill**, **Summary**, **Participants**, *
 - `bill_item_shares` links each bill item to its included participants.
 - `individual_settlements` records a payment from one participant to another.
 
-The frontend loads one versioned trip snapshot through a Supabase database function. Trip members can edit the ledger through transactional functions. Payment confirmations check the latest balance and use a request ID so retries cannot create another payment. Archived participants remain in bills and payments. Undoing a payment removes it from active history and keeps its request ID to prevent a retry from recording it again.
+The default frontend uses the hosted project's existing Supabase tables. The trip link and six-digit code both identify the same trip. Payment confirmation checks the latest balance and uses a request ID to avoid duplicate inserts on retry.
 
 The bill form keeps add and edit drafts separately in the browser tab. New bills store the original split mode and percentage inputs. Legacy custom bills with amounts alone reopen as **By amount**. Calendar dates are stored separately from the original timestamps so a backdated expense stays on its chosen date.
 
@@ -119,21 +119,19 @@ npm run build
 
 ## Supabase setup
 
-For local development, start a disposable Supabase project with the migrations under `supabase/migrations/` applied. The checked-in local config enables Supabase anonymous sign-ins. Set the local project URL and publishable key in `.env.local`:
+The default URL in `src/integrations/supabase/client.ts` points to the existing hosted project. This configuration opens trips by link or code through the existing table API.
+
+### Testing membership-based access locally
+
+For a disposable Supabase project with all migrations applied, use the following `.env.local` configuration. The checked-in local config enables anonymous sign-ins for this mode.
 
 ```dotenv
 VITE_SUPABASE_URL=http://127.0.0.1:54321
 VITE_SUPABASE_PUBLISHABLE_KEY=your-local-publishable-key
+VITE_CHOP_TRIP_ACCESS=invite
 ```
 
-The default URL in `src/integrations/supabase/client.ts` is the existing hosted project. Use an isolated database when testing new migrations. Run the checks in `supabase/tests/ledger-regression.sql` against a migrated PostgreSQL test database as a database administrator. The test rolls back its fixtures.
-
-### Updating an existing project
-
-- Back up the existing database. Test the migration and anonymous sign-in on a separate Supabase project first.
-- Enable anonymous sign-ins on the target project and coordinate the frontend release with the ledger migration. An old frontend expects direct table access, while the updated frontend uses the ledger functions.
-- The migration keeps existing trips and ledger records and replaces publicly readable trip IDs with membership checks. It generates an invite for each legacy trip. A project administrator retrieves each invite from `chop_private.trip_invites` in the database and gives it to an authorized participant through a private channel. Anyone on a legacy trip opens it once with the new invitation, then they can reopen it from Recent trips. Use `/chop/#invite=<access-code>` when sending a link.
-- The app saves access in the browser session and trusts people who have the trip invitation. Keep the invite for device changes or cleared browser data. Use the public publishable key in the browser.
+Run the checks in `supabase/tests/ledger-regression.sql` against a migrated PostgreSQL test database as a database administrator. The test rolls back its fixtures.
 
 ## Deployment
 

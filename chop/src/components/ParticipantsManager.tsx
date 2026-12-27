@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Archive, ArchiveRestore } from "lucide-react";
+import { usesTripInvites } from "@/lib/trip-access-mode";
 import { IconBin, IconEdit, IconPlus } from "@/components/icons/app-icons";
 import { Input } from "@/components/ui/input";
 import { InfoCallout } from "@/components/ui/info-callout";
@@ -146,7 +147,7 @@ function ParticipantRoster({
                   <ArchiveRestore className="size-4" aria-hidden />
                   Restore
                 </Button>
-              ) : (
+              ) : (usesTripInvites || !participantIdsWithActivity?.has(person.id)) && (
               <Button
                 type="button"
                 onClick={() => setDeleteTarget(person)}
