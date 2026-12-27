@@ -127,9 +127,12 @@
   }
 
   .expense-date-input::-webkit-date-and-time-value {
+    /* iOS renders the date in an internal value element rather than editable segments. */
+    align-self: center;
     min-width: 0;
     margin: 0;
     overflow: hidden;
+    line-height: 1.5rem;
     text-align: start;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -414,7 +414,7 @@ export default function BillItemsManager({
                 <Input
                   id="expense-date"
                   type="date"
-                  className="expense-date-input block h-full min-h-0 min-w-0 max-w-full appearance-none border-0 bg-transparent p-0 focus-visible:ring-0 focus-visible:ring-offset-0 dark:[color-scheme:dark]"
+                  className="expense-date-input inline-flex h-full min-h-0 min-w-0 max-w-full appearance-none items-center border-0 bg-transparent p-0 focus-visible:ring-0 focus-visible:ring-offset-0 dark:[color-scheme:dark]"
                   value={draft.date}
                   onChange={(event) => updateDraft({ date: event.target.value })}
                 />

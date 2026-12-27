@@ -117,7 +117,11 @@ export function FormBottomSheet({
       description={description}
       dismissDisabled={submitting}
       style={viewportStyle}
-      className={cn("max-h-[min(96dvh,900px,var(--bottom-sheet-viewport-height,100dvh))]", contentClassName)}
+      className={cn(
+        "max-h-[min(96dvh,900px,var(--bottom-sheet-viewport-height,100dvh))]",
+        fitVisualViewport && "bottom-[var(--bottom-sheet-viewport-bottom,0px)]",
+        contentClassName
+      )}
     >
       <FormSubpageHeader
         variant="title-close"
@@ -164,7 +168,6 @@ interface SelectionBottomSheetProps {
 function useBottomSheetViewport(enabled: boolean) {
   const viewport = useVisualViewport(enabled);
   return viewport && {
-    bottom: viewport.bottom,
     "--bottom-sheet-viewport-height": `calc(${viewport.height}px - var(--safe-area-top))`,
     "--bottom-sheet-viewport-bottom": `${viewport.bottom}px`,
   } as CSSProperties;
@@ -195,9 +198,12 @@ export function SelectionBottomSheet({
       hideClose
       style={viewportStyle}
       className={cn(
-        maxHeightClassName,
-        "pb-[var(--safe-area-bottom)]",
-        fitVisualViewport && "h-[var(--bottom-sheet-viewport-height,100dvh)]",
+        fitVisualViewport
+          ? [
+              "h-[calc(min(94dvh,800px,var(--bottom-sheet-viewport-height,100dvh))+var(--bottom-sheet-viewport-bottom,0px))]",
+              "[--bottom-sheet-list-inset:max(var(--safe-area-bottom),var(--bottom-sheet-viewport-bottom,0px))]",
+            ]
+          : [maxHeightClassName, "pb-[var(--safe-area-bottom)]"],
         contentClassName
       )}
     >
@@ -211,25 +217,23 @@ export function SelectionBottomSheet({
           className={headerClassName}
         />
         {headerContent ? (
-          <div className="w-full shrink-0 px-4 py-4">{headerContent}</div>
+          <div className={cn("w-full shrink-0 px-4 pt-4", !fitVisualViewport && "pb-4")}>
+            {headerContent}
+          </div>
         ) : null}
         <div
           ref={scrollRegionRef}
           className={cn(
             "flex-1 overflow-y-auto",
-            // Leave a usable list even when the keyboard leaves less room than the header needs.
-            fitVisualViewport ? "min-h-20" : "min-h-0 overscroll-contain"
+            // Scroll through the covered area so the last row can reach the keyboard edge.
+            fitVisualViewport
+              ? "min-h-[calc(5rem+var(--bottom-sheet-list-inset))] pb-[var(--bottom-sheet-list-inset)] scroll-pb-[var(--bottom-sheet-list-inset)]"
+              : "min-h-0 overscroll-contain"
           )}
         >
           {children}
         </div>
       </div>
-      {fitVisualViewport && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-full h-[var(--bottom-sheet-viewport-bottom,0px)] bg-background"
-        />
-      )}
     </BottomSheetFrame>
   );
 }
