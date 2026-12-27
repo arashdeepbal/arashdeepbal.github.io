@@ -44,7 +44,7 @@ const accessCards = [
   {
     title: "Join by link or code",
     description: "Open the trip link or enter its six-digit code.",
-    illustration: "access-join-invite.webp",
+    illustration: "access-join-by-link.webp",
   },
   {
     title: "Keep the trip link",

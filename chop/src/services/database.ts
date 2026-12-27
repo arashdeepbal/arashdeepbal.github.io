@@ -56,19 +56,10 @@ function mapBill(row: BillRow): BillItem {
   };
 }
 
-async function findEvent(eventId: string) {
-  const { data, error } = await supabase.from("events")
-    .select("id, name, currency_conversion").eq("id", eventId).maybeSingle();
-  if (error) throw error;
-  return data;
-}
-
-export async function joinTrip(code: string) {
-  return (await findEvent(code))?.id ?? null;
-}
-
 export async function getTripSnapshot(eventId: string): Promise<TripSnapshot> {
-  const event = await findEvent(eventId);
+  const { data: event, error: eventError } = await supabase.from("events")
+    .select("name, currency_conversion").eq("id", eventId).maybeSingle();
+  if (eventError) throw eventError;
   if (!event) throw new TripNotFoundError();
 
   const [people, bills, settlements] = await Promise.all([

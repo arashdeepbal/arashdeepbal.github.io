@@ -63,7 +63,9 @@ export function useTripWorkspace(eventId: string | undefined) {
       setLoadStatus("ready");
     } catch (error) {
       if (generation !== requestVersion.current) return;
-      setLoadError(error instanceof TripNotFoundError ? "not-found" : "unavailable");
+      const missing = error instanceof TripNotFoundError;
+      if (!missing) console.error("Error loading trip data:", error);
+      setLoadError(missing ? "not-found" : "unavailable");
       setLoadStatus("error");
     }
   }, [eventId]);

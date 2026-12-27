@@ -61,7 +61,7 @@ export function TripAccessOnboarding({
         className="gap-3"
         illustration={
           <img
-            src={`${import.meta.env.BASE_URL}illustrations/trip-invitation.webp`}
+            src={`${import.meta.env.BASE_URL}illustrations/share-trip.webp`}
             alt=""
             width={180}
             height={180}

@@ -1,3 +1,5 @@
+import { isTripId } from "@/lib/share-trip";
+
 export interface RecentTrip {
   id: string;
   name: string;
@@ -12,7 +14,7 @@ function isRecentTrip(value: unknown): value is RecentTrip {
   const trip = value as Partial<RecentTrip>;
   return (
     typeof trip.id === "string" &&
-    /^\d{6}$/.test(trip.id) &&
+    isTripId(trip.id) &&
     typeof trip.name === "string" &&
     typeof trip.lastOpenedAt === "string"
   );
@@ -36,7 +38,7 @@ export function readRecentTrips(): RecentTrip[] {
 }
 
 export function rememberRecentTrip(id: string, name: string) {
-  if (!/^\d{6}$/.test(id)) return;
+  if (!isTripId(id)) return;
   try {
     const nextTrip: RecentTrip = {
       id,

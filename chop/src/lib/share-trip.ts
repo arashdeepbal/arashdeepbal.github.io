@@ -10,6 +10,11 @@ export function isTripCode(code: string) {
   return /^\d{6}$/.test(code);
 }
 
+export function isTripId(id: string) {
+  // Some trips predate six-digit IDs and can still be opened by link.
+  return /^[a-z0-9_-]+$/i.test(id);
+}
+
 export function readTripCode(value: string, baseUrl: string) {
   const text = value.trim();
   if (isTripCode(text)) return text;
@@ -20,8 +25,7 @@ export function readTripCode(value: string, baseUrl: string) {
       url.origin === "https://arashdeepbal.github.io";
     if ((!isHostedTrip && url.origin !== base.origin) || !url.pathname.startsWith(base.pathname)) return null;
     const id = decodeURIComponent(url.pathname.slice(base.pathname.length).replace(/\/$/, ""));
-    // Some trips predate six-digit IDs and can still be opened by link.
-    return /^[a-z0-9_-]+$/i.test(id) ? id : null;
+    return isTripId(id) ? id : null;
   } catch {
     return null;
   }

@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/lib/app-toast";
-import { createEvent, joinTrip, generateEventCode } from "@/services/database";
+import { createEvent, generateEventCode } from "@/services/database";
 import { LandingHeartIcon } from "@/components/icons/landing-heart-icon";
 import { LandingPlusIcon } from "@/components/icons/landing-plus-icon";
 import {
@@ -33,7 +33,6 @@ export default function Landing() {
   const [tripName, setTripName] = useState("");
   const [accessCode, setAccessCode] = useState("");
   const [isCreating, setIsCreating] = useState(false);
-  const [isJoining, setIsJoining] = useState(false);
   const [recentTrips, setRecentTrips] = useState<RecentTrip[]>(readRecentTrips);
   const [removingRecentTripId, setRemovingRecentTripId] = useState<string | null>(
     null,
@@ -83,28 +82,13 @@ export default function Landing() {
       setIsCreating(false);
     }
   };
-  const handleJoinTrip = async () => {
-    if (isJoining) return;
-    const code = readTripCode(accessCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
-    if (!code) {
+  const handleJoinTrip = () => {
+    const tripId = readTripCode(accessCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
+    if (!tripId) {
       toast.error("Paste a trip link or enter its six-digit code.", { id: "trip-join" });
       return;
     }
-
-    setIsJoining(true);
-    try {
-      const id = await joinTrip(code);
-      if (id) {
-        navigate(`/bill/${encodeURIComponent(id)}`);
-      } else {
-        toast.error("Trip not found. Check the link or code and try again.", { id: "trip-join" });
-      }
-    } catch (error) {
-      console.error("Error checking trip:", error);
-      toast.error("Failed to join trip. Please try again.", { id: "trip-join" });
-    } finally {
-      setIsJoining(false);
-    }
+    navigate(`/bill/${encodeURIComponent(tripId)}`);
   };
   return (
     <div className="min-h-screen bg-card">
@@ -264,12 +248,9 @@ export default function Landing() {
                     variant="secondary"
                     className="w-full gap-2 text-base font-medium"
                     size="lg"
-                    disabled={isJoining}
                   >
-                    {!isJoining && (
-                      <LandingHeartIcon className="!size-5 shrink-0 text-primary" />
-                    )}
-                    {isJoining ? "Joining…" : "Join trip"}
+                    <LandingHeartIcon className="!size-5 shrink-0 text-primary" />
+                    Join trip
                   </Button>
                 </CardContent>
               </section>

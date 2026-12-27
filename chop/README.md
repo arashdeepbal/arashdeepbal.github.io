@@ -1,14 +1,12 @@
 # Chop Chop
 
-Chop Chop is a mobile-first bill-splitting app for trips and shared expenses. A group can create a trip, invite others with an access code or link, add expenses, choose how each item is split, and record payments.
-
-> The current source uses trip invitations and a shared Supabase ledger. Read the rollout instructions before updating an existing Supabase project.
+Chop Chop is a mobile-first bill-splitting app for trips and shared expenses. A group can create a trip, share its link or six-digit code, add expenses, choose how each item is split, and record payments.
 
 ## What it does
 
-- Creates a shared trip and a private invitation.
+- Creates a shared trip with a six-digit code.
 - Opens trips by link or six-digit code and lists recently opened trips on the device.
-- Adds, edits, archives, and restores participants with generated animal avatars.
+- Adds and edits participants with generated animal avatars. Participants without trip activity can be removed.
 - Adds, edits, and deletes expenses with a payer, date, currency, and included participants.
 - Splits an item equally, by exact amount, or by percentage.
 - Calculates who owes whom independently for each currency.
@@ -121,7 +119,7 @@ npm run build
 
 The default URL in `src/integrations/supabase/client.ts` points to the existing hosted project. This configuration opens trips by link or code through the existing table API.
 
-To use a separate test project, set its URL and public key in `.env.local`. The test project needs the table schema through `20260724213000_add_currency_conversion.sql`.
+To use a separate test project, apply the migrations in `supabase/migrations/` to that project and set its URL and public key in `.env.local`.
 
 ```dotenv
 VITE_SUPABASE_URL=http://127.0.0.1:54321

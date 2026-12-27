@@ -24,10 +24,7 @@ import {
 } from "@/components/trip-floating-action-bar";
 import { isConflict, TripAmountPrecisionError } from "@/services/database";
 import { useTripWorkspace, type PaymentRequest } from "@/hooks/use-trip-workspace";
-import {
-  forgetRecentTrip,
-  rememberRecentTrip,
-} from "@/lib/recent-trips";
+import { rememberRecentTrip } from "@/lib/recent-trips";
 
 const TRIP_PAGE_TITLES: Record<Exclude<TripNavSection, "participants">, string> = {
   bill: "Add a bill",
@@ -179,12 +176,6 @@ export default function Index() {
       document.title = "Chop Chop! - Split Your Bills Easily";
     };
   }, [eventId, eventName, loadStatus]);
-
-  useEffect(() => {
-    if (loadStatus === "error" && loadError === "not-found" && eventId) {
-      forgetRecentTrip(eventId);
-    }
-  }, [eventId, loadError, loadStatus]);
 
   useEffect(() => {
     if (showParticipantOnboarding && pendingPeople.length === 0) {
@@ -360,7 +351,7 @@ export default function Index() {
             illustration={
               tripWasNotFound ? (
                 <img
-                  src={`${import.meta.env.BASE_URL}illustrations/trip-invite-needed.webp`}
+                  src={`${import.meta.env.BASE_URL}illustrations/trip-not-found.webp`}
                   alt=""
                   width={180}
                   height={180}
@@ -374,7 +365,7 @@ export default function Index() {
             description={
               tripWasNotFound
                 ? "Check the trip link or six-digit code and try again."
-                : "Check your connection and try again. No trip information was changed."
+                : "Try again in a moment. You can also reopen the trip from Recent trips."
             }
             actions={
               <>
