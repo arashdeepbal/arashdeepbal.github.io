@@ -121,17 +121,12 @@ npm run build
 
 The default URL in `src/integrations/supabase/client.ts` points to the existing hosted project. This configuration opens trips by link or code through the existing table API.
 
-### Testing membership-based access locally
-
-For a disposable Supabase project with all migrations applied, use the following `.env.local` configuration. The checked-in local config enables anonymous sign-ins for this mode.
+To use a separate test project, set its URL and public key in `.env.local`. The test project needs the table schema through `20260724213000_add_currency_conversion.sql`.
 
 ```dotenv
 VITE_SUPABASE_URL=http://127.0.0.1:54321
 VITE_SUPABASE_PUBLISHABLE_KEY=your-local-publishable-key
-VITE_CHOP_TRIP_ACCESS=invite
 ```
-
-Run the checks in `supabase/tests/ledger-regression.sql` against a migrated PostgreSQL test database as a database administrator. The test rolls back its fixtures.
 
 ## Deployment
 

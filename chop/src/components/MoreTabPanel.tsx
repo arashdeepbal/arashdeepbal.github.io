@@ -13,8 +13,7 @@ import { SectionHeading } from "@/components/section-heading";
 import { toast } from "@/lib/app-toast";
 import { cn } from "@/lib/utils";
 import { Check } from "lucide-react";
-import { copyText, getTripAccessUrl, hasShareableTripCode, shareTrip } from "@/lib/share-trip";
-import { usesTripInvites } from "@/lib/trip-access-mode";
+import { copyText, getTripCodeUrl, isTripCode, shareTrip } from "@/lib/share-trip";
 import { FeedbackIcon } from "@/components/FeedbackIcon";
 import { useTransientFeedback } from "@/hooks/use-transient-feedback";
 import { THEME_MODES, type ThemeMode } from "@/lib/theme";
@@ -44,9 +43,7 @@ const accessCards = [
   },
   {
     title: "Join by link or code",
-    description: usesTripInvites
-      ? "Use a link or code. Your browser remembers your access."
-      : "Open the trip link or enter its six-digit code.",
+    description: "Open the trip link or enter its six-digit code.",
     illustration: "access-join-invite.webp",
   },
   {
@@ -62,7 +59,7 @@ const accessCards = [
 ] as const;
 
 interface MoreTabPanelProps {
-  inviteCode: string;
+  tripId: string;
   tripName: string;
   people: Person[];
   billItems: BillItem[];
@@ -77,7 +74,7 @@ interface MoreTabPanelProps {
 }
 
 export default function MoreTabPanel({
-  inviteCode,
+  tripId,
   tripName,
   people,
   billItems,
@@ -113,11 +110,11 @@ export default function MoreTabPanel({
   );
   const keepCurrenciesLabel =
     tripCurrencies.length === 2 ? "Keep both currencies" : "Keep all currencies";
-  const tripUrl = getTripAccessUrl(inviteCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
+  const tripUrl = getTripCodeUrl(tripId, `${window.location.origin}${import.meta.env.BASE_URL}`);
 
   const copyAccessCode = async () => {
     try {
-      await copyText(inviteCode);
+      await copyText(tripId);
       copyFeedback.trigger();
       toast.success("Access code copied", { id: "more-copy-access-code" });
     } catch {
@@ -215,7 +212,7 @@ export default function MoreTabPanel({
               </Button>
             </li>
           ) : null}
-          {hasShareableTripCode(inviteCode) && <li>
+          {isTripCode(tripId) && <li>
             <Button
               type="button"
               variant="ghost"

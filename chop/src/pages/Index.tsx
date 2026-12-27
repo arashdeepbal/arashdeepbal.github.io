@@ -23,7 +23,6 @@ import {
   TripFloatingActionBar,
 } from "@/components/trip-floating-action-bar";
 import { isConflict, TripAmountPrecisionError } from "@/services/database";
-import { usesTripInvites } from "@/lib/trip-access-mode";
 import { useTripWorkspace, type PaymentRequest } from "@/hooks/use-trip-workspace";
 import {
   forgetRecentTrip,
@@ -60,7 +59,6 @@ export default function Index() {
     eventName,
     setEventName,
     currencyConversion,
-    inviteCode,
     loadStatus,
     loadError,
     reload,
@@ -68,7 +66,6 @@ export default function Index() {
     saveInitialParticipants,
     removePerson,
     updatePerson,
-    restorePerson,
     addBill,
     updateBill,
     removeBill,
@@ -232,20 +229,10 @@ export default function Index() {
 
   const handleRemovePerson = async (personId: string) => {
     try {
-      const result = await removePerson(personId);
-      toast.success(result === "archived" ? "Participant archived" : "Participant deleted");
+      await removePerson(personId);
+      toast.success("Participant deleted");
     } catch (error) {
       toast.error("Couldn’t remove the participant");
-      throw error;
-    }
-  };
-
-  const handleRestorePerson = async (personId: string) => {
-    try {
-      await restorePerson(personId);
-      toast.success("Participant restored");
-    } catch (error) {
-      toast.error("Couldn’t restore the participant");
       throw error;
     }
   };
@@ -382,19 +369,17 @@ export default function Index() {
                 />
               ) : undefined
             }
-            title={tripWasNotFound ? (usesTripInvites ? "Trip invitation needed" : "Trip not found") : "Couldn’t load this trip"}
+            title={tripWasNotFound ? "Trip not found" : "Couldn’t load this trip"}
             titleAs="h1"
             description={
               tripWasNotFound
-                ? (usesTripInvites
-                  ? "Use an invitation from someone on the trip to open it on this device."
-                  : "Check the trip link or six-digit code and try again.")
+                ? "Check the trip link or six-digit code and try again."
                 : "Check your connection and try again. No trip information was changed."
             }
             actions={
               <>
               <Button type="button" onClick={() => navigate(tripWasNotFound ? "/?join=1" : "/", { replace: true })}>
-                {tripWasNotFound ? (usesTripInvites ? "Use an invitation" : "Join a trip") : "Go to home"}
+                {tripWasNotFound ? "Join a trip" : "Go to home"}
               </Button>
               <Button type="button" variant="outline" onClick={() => void reload()}>
                 Try again
@@ -445,7 +430,7 @@ export default function Index() {
           </>
         ) : showTripAccessOnboarding && eventId ? (
           <TripAccessOnboarding
-            inviteCode={inviteCode}
+            tripId={eventId}
             tripName={eventName}
             onContinue={() => setShowTripAccessOnboarding(false)}
           />
@@ -520,7 +505,6 @@ export default function Index() {
                     people={people}
                     onAddPerson={handleAddPerson}
                     onRemovePerson={handleRemovePerson}
-                    onRestorePerson={handleRestorePerson}
                     participantIdsWithActivity={participantIdsWithActivity}
                     onEditPerson={(p) => {
                       setParticipantsEditParticipantId(p.id);
@@ -549,7 +533,7 @@ export default function Index() {
 
               {eventId && navSection === "more" && (
                 <MoreTabPanel
-                  inviteCode={inviteCode}
+                  tripId={eventId}
                   tripName={eventName}
                   people={people}
                   billItems={billItems}

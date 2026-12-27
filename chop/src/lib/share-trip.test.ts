@@ -13,6 +13,11 @@ describe("trip access by link or code", () => {
     expect(readTripCode(`${base}bill/test_mv?ref=shared`, base)).toBe("test_mv");
   });
 
+  it("accepts a hosted Chop link pasted into the local preview", () => {
+    expect(readTripCode("https://arashbal.com/chop/bill/123456", "http://127.0.0.1:8081/chop/"))
+      .toBe("123456");
+  });
+
   it("rejects invalid codes, unrelated links and paths with extra segments", () => {
     for (const value of ["12345", "guest", "https://other.example/chop/bill/123456", `${base}bill/123456/other`]) {
       expect(readTripCode(value, base)).toBeNull();

@@ -11,7 +11,6 @@ export interface BillDraft {
   amounts: Record<string, string>;
   percents: Record<string, string>;
   manualPercents: boolean;
-  revision?: number;
 }
 
 const draftKey = (tripId: string, billId?: string) =>

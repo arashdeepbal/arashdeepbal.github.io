@@ -19,21 +19,19 @@ import {
   readRecentTrips,
   type RecentTrip,
 } from "@/lib/recent-trips";
-import { readTripCode, readTripInvite } from "@/lib/share-trip";
-import { usesTripInvites } from "@/lib/trip-access-mode";
+import { readTripCode } from "@/lib/share-trip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { waitForMotion } from "@/lib/motion";
 
 const HERO = `${import.meta.env.BASE_URL}illustrations/landing-hero.webp`;
 const HERO_ALT = "German Shepherd puppy holding a large banknote";
 export default function Landing() {
-  const { hash, search } = useLocation();
-  const invite = usesTripInvites ? readTripInvite(hash) : null;
+  const { search } = useLocation();
   const [entryMode, setEntryMode] = useState<"create" | "join">(() =>
-    invite || new URLSearchParams(search).has("join") ? "join" : "create"
+    new URLSearchParams(search).has("join") ? "join" : "create"
   );
   const [tripName, setTripName] = useState("");
-  const [accessCode, setAccessCode] = useState(invite ?? "");
+  const [accessCode, setAccessCode] = useState("");
   const [isCreating, setIsCreating] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [recentTrips, setRecentTrips] = useState<RecentTrip[]>(readRecentTrips);
@@ -87,13 +85,9 @@ export default function Landing() {
   };
   const handleJoinTrip = async () => {
     if (isJoining) return;
-    const code = usesTripInvites
-      ? readTripInvite(accessCode)
-      : readTripCode(accessCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
+    const code = readTripCode(accessCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
     if (!code) {
-      toast.error(usesTripInvites
-        ? "Paste a trip invitation link or access code."
-        : "Paste a trip link or enter its six-digit code.", { id: "trip-join" });
+      toast.error("Paste a trip link or enter its six-digit code.", { id: "trip-join" });
       return;
     }
 
@@ -101,11 +95,9 @@ export default function Landing() {
     try {
       const id = await joinTrip(code);
       if (id) {
-        navigate(`/bill/${encodeURIComponent(id)}`, { replace: Boolean(invite) });
+        navigate(`/bill/${encodeURIComponent(id)}`);
       } else {
-        toast.error(usesTripInvites
-          ? "Invitation unavailable. Ask someone on the trip for a fresh link."
-          : "Trip not found. Check the link or code and try again.", { id: "trip-join" });
+        toast.error("Trip not found. Check the link or code and try again.", { id: "trip-join" });
       }
     } catch (error) {
       console.error("Error checking trip:", error);
@@ -263,9 +255,7 @@ export default function Landing() {
                       }}
                     />
                     <p id="landing-access-code-hint" className="text-xs text-muted-foreground">
-                      {usesTripInvites
-                        ? "Ask someone on the trip to send you an invite link or access code."
-                        : "Ask someone on the trip for its link or six-digit code."}
+                      Ask someone on the trip for its link or six-digit code.
                     </p>
                   </div>
                   <Button

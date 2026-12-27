@@ -1,56 +1,12 @@
 import { supabase } from "@/integrations/supabase/client";
-import type { Json } from "@/integrations/supabase/types";
-import {
-  parseCurrencyConversion,
-  type CurrencyConversionSettings,
-} from "@/lib/currency-conversion";
-import type { BillItem, Person, PersonSplit, SplitMode } from "@/types";
+import type { Json, Tables } from "@/integrations/supabase/types";
+import { parseCurrencyConversion, type CurrencyConversionSettings } from "@/lib/currency-conversion";
 import { getLocalDateKey } from "@/lib/local-date-key";
-import { usesTripInvites } from "@/lib/trip-access-mode";
-import * as codeTrips from "./code-trip-database";
-
-export { TripAmountPrecisionError } from "./code-trip-database";
-
-export interface IndividualSettlement {
-  id: string;
-  event_id: string;
-  from_person_id: string;
-  to_person_id: string;
-  currency: string;
-  amount: number;
-  settled_at: string;
-  created_at: string;
-}
-
-interface LedgerBill {
-  id: string;
-  description: string;
-  amount: number;
-  currency: string;
-  paid_by: string | null;
-  date: string;
-  expense_date: string | null;
-  person_splits: Json;
-  split_mode: SplitMode | null;
-  split_percents: Record<string, string> | null;
-  revision: number;
-  shared_with: string[];
-}
-
-interface LedgerTrip {
-  name: string;
-  revision: number;
-  currencyConversion: Json;
-  inviteCode: string;
-  bills: LedgerBill[];
-  people: { id: string; name: string; avatar_seed: string; archived_at: string | null }[];
-  payments: IndividualSettlement[];
-}
+import type { BillItem, Person } from "@/types";
+export type IndividualSettlement = Tables<"individual_settlements">;
 
 export interface TripSnapshot {
   name: string;
-  revision: number;
-  inviteCode: string;
   currencyConversion: CurrencyConversionSettings | null;
   people: Person[];
   billItems: BillItem[];
@@ -59,51 +15,9 @@ export interface TripSnapshot {
 
 export class TripNotFoundError extends Error {
   constructor() {
-    super(usesTripInvites ? "This device needs an invitation to open the trip." : "Trip not found.");
+    super("Trip not found.");
     this.name = "TripNotFoundError";
   }
-}
-
-let sessionRequest: Promise<void> | undefined;
-
-function ensureSession() {
-  sessionRequest ??= (async () => {
-    const { data, error } = await supabase.auth.getSession();
-    if (error) throw error;
-    if (!data.session) {
-      const result = await supabase.auth.signInAnonymously();
-      if (result.error) throw result.error;
-    }
-  })().finally(() => {
-    sessionRequest = undefined;
-  });
-  return sessionRequest;
-}
-
-function parsePersonSplits(raw: Json): PersonSplit[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const entries = raw.flatMap((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return [];
-    const { personId, amount } = item;
-    return typeof personId === "string" && typeof amount === "number" ? [{ personId, amount }] : [];
-  });
-  return entries.length ? entries : undefined;
-}
-
-function mapBill(row: LedgerBill, sharedWith = row.shared_with): BillItem {
-  return {
-    id: row.id,
-    description: row.description,
-    amount: row.amount,
-    currency: row.currency,
-    paidBy: row.paid_by,
-    date: row.expense_date ?? row.date,
-    sharedWith,
-    personSplits: parsePersonSplits(row.person_splits),
-    splitMode: row.split_mode ?? undefined,
-    splitPercents: row.split_percents ?? undefined,
-    revision: row.revision,
-  };
 }
 
 export function generateEventCode(): string {
@@ -112,126 +26,227 @@ export function generateEventCode(): string {
   return (100000 + (array[0] % 900000)).toString();
 }
 
-export async function createEvent(eventId: string, name: string) {
-  if (!usesTripInvites) return codeTrips.createEvent(eventId, name);
-  await ensureSession();
-  const { error } = await supabase.rpc("chop_create_trip", { p_id: eventId, p_name: name });
-  if (error) throw error;
+type BillRow = Tables<"bill_items"> & { bill_item_shares: { participant_id: string }[] };
+
+function mapBill(row: BillRow): BillItem {
+  const entries = Array.isArray(row.person_splits)
+    ? row.person_splits.filter((entry): entry is Record<string, Json | undefined> =>
+      entry !== null && typeof entry === "object" && !Array.isArray(entry)
+    )
+    : [];
+  const { expenseDate, splitMode, splitPercents } = entries[0] ?? {};
+  const personSplits = entries.flatMap(({ personId, amount }) =>
+    typeof personId === "string" && typeof amount === "number" ? [{ personId, amount }] : []
+  );
+  return {
+    id: row.id,
+    description: row.description,
+    amount: row.amount,
+    currency: row.currency,
+    paidBy: row.paid_by,
+    sharedWith: row.bill_item_shares.map((share) => share.participant_id),
+    date: typeof expenseDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(expenseDate) ? expenseDate : row.date,
+    personSplits: personSplits.length ? personSplits : undefined,
+    splitMode: splitMode === "equal" || splitMode === "amount" || splitMode === "percentage" ? splitMode : undefined,
+    splitPercents: splitPercents && typeof splitPercents === "object" && !Array.isArray(splitPercents)
+      ? Object.fromEntries(Object.entries(splitPercents).flatMap(([id, value]) =>
+        typeof value === "string" ? [[id, value]] : []
+      ))
+      : undefined,
+  };
 }
 
-export async function joinTrip(code: string) {
-  if (!usesTripInvites) return codeTrips.joinTrip(code);
-  await ensureSession();
-  const { data, error } = await supabase.rpc("chop_join_trip", { p_code: code });
+async function findEvent(eventId: string) {
+  const { data, error } = await supabase.from("events")
+    .select("id, name, currency_conversion").eq("id", eventId).maybeSingle();
   if (error) throw error;
   return data;
 }
 
+export async function joinTrip(code: string) {
+  return (await findEvent(code))?.id ?? null;
+}
+
 export async function getTripSnapshot(eventId: string): Promise<TripSnapshot> {
-  if (!usesTripInvites) {
-    const trip = await codeTrips.getTripSnapshot(eventId);
-    if (!trip) throw new TripNotFoundError();
-    return trip;
-  }
-  await ensureSession();
-  const { data, error } = await supabase.rpc("chop_get_trip", { p_id: eventId });
-  if (error) throw error;
-  if (!data) throw new TripNotFoundError();
-  const trip = data as unknown as LedgerTrip;
+  const event = await findEvent(eventId);
+  if (!event) throw new TripNotFoundError();
+
+  const [people, bills, settlements] = await Promise.all([
+    supabase.from("participants").select("id, name, avatar_seed").eq("event_id", eventId).order("created_at"),
+    supabase.from("bill_items").select("*, bill_item_shares(participant_id)").eq("event_id", eventId).order("created_at"),
+    supabase.from("individual_settlements").select("*").eq("event_id", eventId).order("created_at"),
+  ]);
+  if (people.error) throw people.error;
+  if (bills.error) throw bills.error;
+  if (settlements.error) throw settlements.error;
+
   return {
-    name: trip.name,
-    revision: trip.revision,
-    inviteCode: trip.inviteCode,
-    currencyConversion: parseCurrencyConversion(trip.currencyConversion),
-    billItems: trip.bills.map((bill) => mapBill(bill)),
-    people: trip.people.map((person) => ({
+    name: event.name,
+    currencyConversion: parseCurrencyConversion(event.currency_conversion),
+    people: people.data.map((person) => ({
       id: person.id,
       name: person.name,
       avatarSeed: person.avatar_seed,
-      archived: Boolean(person.archived_at),
     })),
-    settlements: trip.payments,
+    billItems: bills.data.map(mapBill),
+    settlements: settlements.data,
   };
 }
 
+export async function createEvent(eventId: string, name: string) {
+  const { error } = await supabase.from("events").insert({ id: eventId, name });
+  if (error) throw error;
+}
+
 export async function updateEvent(eventId: string, name: string) {
-  if (!usesTripInvites) return codeTrips.updateEvent(eventId, name);
-  const { error } = await supabase.rpc("chop_rename_trip", { p_id: eventId, p_name: name });
+  const { error } = await supabase.from("events").update({ name }).eq("id", eventId);
   if (error) throw error;
 }
 
 export async function savePeople(eventId: string, people: Person[], create: boolean) {
-  if (!usesTripInvites) return codeTrips.savePeople(eventId, people, create);
-  const { error } = await supabase.rpc("chop_save_people", {
-    p_id: eventId,
-    p_people: people.map((person) => ({ id: person.id, name: person.name, avatar_seed: person.avatarSeed })),
-    p_create: create,
-  });
+  if (create) {
+    const { error } = await supabase.from("participants").insert(
+      people.map((person) => ({ id: person.id, event_id: eventId, name: person.name, avatar_seed: person.avatarSeed })),
+    );
+    if (error) throw error;
+    return;
+  }
+
+  for (const person of people) {
+    const { error } = await supabase.from("participants")
+      .update({ name: person.name, avatar_seed: person.avatarSeed }).eq("id", person.id).eq("event_id", eventId);
+    if (error) throw error;
+  }
+}
+
+export async function deleteParticipant(eventId: string, participantId: string) {
+  const trip = await getTripSnapshot(eventId);
+  const usedInBill = trip.billItems.some((bill) =>
+    bill.paidBy === participantId || bill.sharedWith.includes(participantId)
+    || bill.personSplits?.some((split) => split.personId === participantId)
+  );
+  const usedInPayment = trip.settlements.some((payment) =>
+    payment.from_person_id === participantId || payment.to_person_id === participantId
+  );
+  if (usedInBill || usedInPayment) throw new Error("This participant has trip activity.");
+
+  const { error } = await supabase.from("participants").delete().eq("event_id", eventId).eq("id", participantId);
   if (error) throw error;
 }
 
-export async function changeParticipant(eventId: string, participantId: string, restore: boolean) {
-  if (!usesTripInvites) {
-    if (restore) throw new Error("Participant archives require the membership API.");
-    return codeTrips.deleteParticipant(eventId, participantId);
+export class TripAmountPrecisionError extends Error {
+  constructor() {
+    super("Enter an amount with up to two decimal places.");
+    this.name = "TripAmountPrecisionError";
   }
-  const { data, error } = await supabase.rpc("chop_change_participant", {
-    p_id: eventId, p_person: participantId, p_restore: restore,
-  });
+}
+
+function checkStoredAmount(amount: number) {
+  if (Number(amount.toFixed(2)) !== amount) throw new TripAmountPrecisionError();
+}
+
+function billFields(item: BillItem) {
+  const expenseDate = getLocalDateKey(item.date);
+  const splits: Json[] = item.personSplits?.map((split) => ({ ...split })) ?? [];
+  const firstSplit = item.personSplits?.[0];
+  // Older clients still read the same personId and amount fields.
+  splits[0] = { ...firstSplit, expenseDate, splitMode: item.splitMode, splitPercents: item.splitPercents };
+  return {
+    description: item.description,
+    amount: item.amount,
+    currency: item.currency,
+    paid_by: item.paidBy,
+    date: expenseDate === item.date ? new Date(`${expenseDate}T12:00:00`).toISOString() : item.date,
+    person_splits: splits,
+  };
+}
+
+async function addShares(billId: string, participantIds: string[]) {
+  if (!participantIds.length) return;
+  const { error } = await supabase.from("bill_item_shares").insert(
+    participantIds.map((id) => ({ bill_item_id: billId, participant_id: id })),
+  );
   if (error) throw error;
-  return data;
 }
 
 export async function saveBill(eventId: string, item: BillItem, editing: boolean) {
-  if (!usesTripInvites) return codeTrips.saveBill(eventId, item, editing);
-  const payload = { ...item, date: getLocalDateKey(item.date) } satisfies Json;
-  const { data, error } = await supabase.rpc("chop_save_bill", {
-    p_id: eventId,
-    p_item: payload,
-    p_bill_revision: editing ? item.revision ?? 0 : undefined,
-  });
-  if (error) throw error;
-  return mapBill(data as unknown as LedgerBill, item.sharedWith);
+  checkStoredAmount(item.amount);
+  const fields = billFields(item);
+  if (!editing) {
+    const { error } = await supabase.from("bill_items").insert({ ...fields, id: item.id, event_id: eventId });
+    if (error) throw error;
+    try {
+      await addShares(item.id, item.sharedWith);
+    } catch (error) {
+      await deleteBillItem(eventId, item.id);
+      throw error;
+    }
+    return item;
+  }
+
+  const { data: previous, error: readError } = await supabase.from("bill_items")
+    .select("description, amount, currency, paid_by, date, person_splits, bill_item_shares(participant_id)")
+    .eq("event_id", eventId).eq("id", item.id).single();
+  if (readError) throw readError;
+  const { bill_item_shares: previousShares, ...previousFields } = previous;
+  const previousIds = previousShares.map((share) => share.participant_id);
+  const additions = item.sharedWith.filter((id) => !previousIds.includes(id));
+  const removals = previousIds.filter((id) => !item.sharedWith.includes(id));
+  const removeShares = (ids: string[]) =>
+    supabase.from("bill_item_shares").delete().eq("bill_item_id", item.id).in("participant_id", ids);
+  const updateBill = (values: typeof previousFields) => supabase.from("bill_items")
+    .update(values).eq("event_id", eventId).eq("id", item.id).select("id").single();
+
+  await addShares(item.id, additions);
+  const update = await updateBill(fields);
+  if (update.error) {
+    if (additions.length) await removeShares(additions);
+    throw update.error;
+  }
+  if (removals.length) {
+    const { error } = await removeShares(removals);
+    if (error) {
+      await updateBill(previousFields);
+      if (additions.length) await removeShares(additions);
+      throw error;
+    }
+  }
+  return item;
 }
 
 export async function deleteBillItem(eventId: string, billId: string) {
-  if (!usesTripInvites) return codeTrips.deleteBill(eventId, billId);
-  const { error } = await supabase.rpc("chop_delete_bill", { p_id: eventId, p_bill: billId });
+  const { error } = await supabase.from("bill_items").delete().eq("event_id", eventId).eq("id", billId);
   if (error) throw error;
 }
 
-export async function updateEventCurrencyConversion(eventId: string, revision: number, settings: CurrencyConversionSettings | null) {
-  if (!usesTripInvites) return codeTrips.updateConversion(eventId, settings);
-  const { error } = await supabase.rpc("chop_save_conversion", {
-    p_id: eventId,
-    p_revision: revision,
-    p_settings: settings,
-  });
+export async function updateEventCurrencyConversion(eventId: string, settings: CurrencyConversionSettings | null) {
+  const { error } = await supabase.from("events").update({ currency_conversion: settings }).eq("id", eventId);
   if (error) throw error;
 }
 
 export async function addSettlement(
   eventId: string,
-  revision: number,
   payment: { requestId: string; fromPersonId: string; toPersonId: string; currency: string; amount: number },
-) {
-  if (!usesTripInvites) return codeTrips.addSettlement(eventId, payment);
-  const { data, error } = await supabase.rpc("chop_record_payment", {
-    p_id: eventId,
-    p_revision: revision,
-    p_request: payment.requestId,
-    p_from: payment.fromPersonId,
-    p_to: payment.toPersonId,
-    p_currency: payment.currency,
-    p_amount: payment.amount,
-  });
-  if (error) throw error;
-  return data as unknown as IndividualSettlement;
+): Promise<IndividualSettlement> {
+  checkStoredAmount(payment.amount);
+  const { data, error } = await supabase.from("individual_settlements").insert({
+    id: payment.requestId,
+    event_id: eventId,
+    from_person_id: payment.fromPersonId,
+    to_person_id: payment.toPersonId,
+    currency: payment.currency,
+    amount: payment.amount,
+  }).select("*").single();
+  if (!error) return data;
+  if (error.code !== "23505") throw error;
+  const existing = await supabase.from("individual_settlements")
+    .select("*").eq("event_id", eventId).eq("id", payment.requestId).single();
+  if (existing.error) throw existing.error;
+  return existing.data;
 }
 
 export async function removeSettlement(eventId: string, settlementId: string) {
-  if (!usesTripInvites) return codeTrips.removeSettlement(eventId, settlementId);
-  const { error } = await supabase.rpc("chop_undo_payment", { p_id: eventId, p_payment: settlementId });
+  const { error } = await supabase.from("individual_settlements").delete().eq("event_id", eventId).eq("id", settlementId);
   if (error) throw error;
 }
 

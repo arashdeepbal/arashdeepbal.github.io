@@ -4,7 +4,7 @@ import type { CurrencyConversionSettings } from "@/lib/currency-conversion";
 import { calculateDebtGroups } from "@/lib/calculate-debt-groups";
 import {
   addSettlement,
-  changeParticipant,
+  deleteParticipant,
   deleteBillItem,
   getTripSnapshot,
   isConflict,
@@ -51,12 +51,6 @@ export function useTripWorkspace(eventId: string | undefined) {
     return eventId;
   };
 
-  const applyTrip = useCallback((id: string, trip: TripSnapshot) => {
-    setState((current) => current?.id === id && current.trip.revision > trip.revision
-      ? current
-      : { id, trip });
-  }, []);
-
   const loadTrip = useCallback(async () => {
     const generation = ++requestVersion.current;
     setLoadStatus("loading");
@@ -65,14 +59,14 @@ export function useTripWorkspace(eventId: string | undefined) {
       if (!eventId) throw new TripNotFoundError();
       const trip = await getTripSnapshot(eventId);
       if (generation !== requestVersion.current) return;
-      applyTrip(eventId, trip);
+      setState({ id: eventId, trip });
       setLoadStatus("ready");
     } catch (error) {
       if (generation !== requestVersion.current) return;
       setLoadError(error instanceof TripNotFoundError ? "not-found" : "unavailable");
       setLoadStatus("error");
     }
-  }, [applyTrip, eventId]);
+  }, [eventId]);
 
   useEffect(() => {
     void loadTrip();
@@ -84,11 +78,11 @@ export function useTripWorkspace(eventId: string | undefined) {
     const generation = requestVersion.current;
     try {
       const trip = await getTripSnapshot(eventId);
-      if (requestVersion.current === generation) applyTrip(eventId, trip);
+      if (requestVersion.current === generation) setState({ id: eventId, trip });
     } catch {
       // A transient refresh failure leaves the current view usable.
     }
-  }, [applyTrip, eventId]);
+  }, [eventId]);
 
   useEffect(() => {
     if (loadStatus !== "ready") return;
@@ -128,22 +122,10 @@ export function useTripWorkspace(eventId: string | undefined) {
   };
 
   const removePerson = async (personId: string) => {
-    const result = await changeParticipant(requireEventId(), personId, false);
+    await deleteParticipant(requireEventId(), personId);
     updateSnapshot((trip) => ({
       ...trip,
-      people: result === "archived"
-        ? trip.people.map((person) => person.id === personId ? { ...person, archived: true } : person)
-        : trip.people.filter((person) => person.id !== personId),
-    }));
-    void refresh();
-    return result;
-  };
-
-  const restorePerson = async (personId: string) => {
-    await changeParticipant(requireEventId(), personId, true);
-    updateSnapshot((trip) => ({
-      ...trip,
-      people: trip.people.map((person) => person.id === personId ? { ...person, archived: false } : person),
+      people: trip.people.filter((person) => person.id !== personId),
     }));
     void refresh();
   };
@@ -181,9 +163,9 @@ export function useTripWorkspace(eventId: string | undefined) {
     void refresh();
   };
 
-  const updateCurrencyConversion = async (settings: CurrencyConversionSettings | null, revision: number) => {
+  const updateCurrencyConversion = async (settings: CurrencyConversionSettings | null) => {
     try {
-      await updateEventCurrencyConversion(requireEventId(), revision, settings);
+      await updateEventCurrencyConversion(requireEventId(), settings);
       updateSnapshot((trip) => ({ ...trip, currencyConversion: settings }));
       void refresh();
     } catch (error) {
@@ -196,7 +178,7 @@ export function useTripWorkspace(eventId: string | undefined) {
     const id = requireEventId();
     const generation = requestVersion.current;
     const latest = await getTripSnapshot(id);
-    if (requestVersion.current === generation) applyTrip(id, latest);
+    if (requestVersion.current === generation) setState({ id, trip: latest });
     const recorded = latest.settlements.find((entry) => entry.id === payment.requestId);
     if (recorded) return recorded;
     const proposed = calculateDebtGroups(latest)
@@ -206,7 +188,7 @@ export function useTripWorkspace(eventId: string | undefined) {
       throw new BalanceChangedError();
     }
     try {
-      const saved = await addSettlement(id, latest.revision, payment);
+      const saved = await addSettlement(id, payment);
       updateSnapshot((trip) => ({
         ...trip,
         settlements: trip.settlements.some((entry) => entry.id === saved.id) ? trip.settlements : [...trip.settlements, saved],
@@ -240,16 +222,13 @@ export function useTripWorkspace(eventId: string | undefined) {
       updateSnapshot((trip) => ({ ...trip, name }));
       void refresh();
     },
-    inviteCode: snapshot?.inviteCode ?? "",
     currencyConversion: snapshot?.currencyConversion ?? null,
-    revision: snapshot?.revision ?? 0,
     loadStatus,
     loadError,
     reload: loadTrip,
     addPerson,
     saveInitialParticipants,
     removePerson,
-    restorePerson,
     updatePerson,
     addBill: (item: BillItem) => persistBill(item, false),
     updateBill: (item: BillItem) => persistBill(item, true),

@@ -4,27 +4,26 @@ import { Card } from "@/components/ui/card";
 import { TRIP_ACCESS_GUIDANCE } from "@/lib/trip-access-guidance";
 import { Check, Share2 } from "lucide-react";
 import { toast } from "@/lib/app-toast";
-import { copyText, getTripAccessUrl, hasShareableTripCode, shareTrip } from "@/lib/share-trip";
-import { usesTripInvites } from "@/lib/trip-access-mode";
+import { copyText, getTripCodeUrl, isTripCode, shareTrip } from "@/lib/share-trip";
 import { FeedbackIcon } from "@/components/FeedbackIcon";
 import { useTransientFeedback } from "@/hooks/use-transient-feedback";
 import { IllustratedState } from "@/components/IllustratedState";
 
 interface TripAccessOnboardingProps {
-  inviteCode: string;
+  tripId: string;
   tripName: string;
   onContinue: () => void;
 }
 
 export function TripAccessOnboarding({
-  inviteCode,
+  tripId,
   tripName,
   onContinue,
 }: TripAccessOnboardingProps) {
   const shareFeedback = useTransientFeedback();
   const linkCopyFeedback = useTransientFeedback();
   const numberCopyFeedback = useTransientFeedback();
-  const tripUrl = getTripAccessUrl(inviteCode, `${window.location.origin}${import.meta.env.BASE_URL}`);
+  const tripUrl = getTripCodeUrl(tripId, `${window.location.origin}${import.meta.env.BASE_URL}`);
 
   const copyToClipboard = async (
     value: string,
@@ -70,7 +69,7 @@ export function TripAccessOnboarding({
             decoding="async"
           />
         }
-        title={usesTripInvites ? "Keep your trip invitation" : "Share your trip"}
+        title="Share your trip"
         titleAs="h1"
       />
 
@@ -97,7 +96,7 @@ export function TripAccessOnboarding({
       >
         <Card className="p-4">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-muted-foreground">{usesTripInvites ? "Invite link" : "Trip link"}</p>
+            <p className="text-sm font-medium text-muted-foreground">Trip link</p>
             <a
               href={tripUrl}
               target="_blank"
@@ -140,11 +139,11 @@ export function TripAccessOnboarding({
           </div>
         </Card>
 
-        {hasShareableTripCode(inviteCode) && <Card className="flex items-center justify-between gap-4 p-4">
+        {isTripCode(tripId) && <Card className="flex items-center justify-between gap-4 p-4">
           <div className="min-w-0">
             <p className="text-sm font-medium text-muted-foreground">Access code</p>
             <p className="mt-1 break-all text-sm font-medium text-foreground">
-              {inviteCode}
+              {tripId}
             </p>
           </div>
           <Button
@@ -153,7 +152,7 @@ export function TripAccessOnboarding({
             className="shrink-0 gap-2"
             onClick={() =>
               void copyToClipboard(
-                inviteCode,
+                tripId,
                 "Access code copied",
                 "onboarding-copy-trip-number",
                 numberCopyFeedback.trigger,

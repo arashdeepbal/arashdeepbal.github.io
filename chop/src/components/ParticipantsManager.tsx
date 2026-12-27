@@ -1,6 +1,4 @@
 import { useState } from "react";
-import { Archive, ArchiveRestore } from "lucide-react";
-import { usesTripInvites } from "@/lib/trip-access-mode";
 import { IconBin, IconEdit, IconPlus } from "@/components/icons/app-icons";
 import { Input } from "@/components/ui/input";
 import { InfoCallout } from "@/components/ui/info-callout";
@@ -57,7 +55,6 @@ interface ParticipantsManagerProps {
   people: Person[];
   onAddPerson: (person: Person) => void;
   onRemovePerson: (id: string) => void | Promise<void>;
-  onRestorePerson?: (id: string) => void | Promise<void>;
   participantIdsWithActivity?: ReadonlySet<string>;
   /** Opens participant edit sheet (parent controls sheet). */
   onEditPerson?: (person: Person) => void;
@@ -77,7 +74,6 @@ interface ParticipantsManagerProps {
 function ParticipantRoster({
   people,
   onRemovePerson,
-  onRestorePerson,
   participantIdsWithActivity,
   onEditPerson,
   emptyStateText,
@@ -85,7 +81,6 @@ function ParticipantRoster({
 }: {
   people: Person[];
   onRemovePerson: (id: string) => void | Promise<void>;
-  onRestorePerson?: (id: string) => void | Promise<void>;
   participantIdsWithActivity?: ReadonlySet<string>;
   onEditPerson?: (person: Person) => void;
   emptyStateText: string;
@@ -93,7 +88,6 @@ function ParticipantRoster({
 }) {
   const [deleteTarget, setDeleteTarget] = useState<Person | null>(null);
   const [removingPersonId, setRemovingPersonId] = useState<string | null>(null);
-  const archiveTarget = deleteTarget != null && participantIdsWithActivity?.has(deleteTarget.id);
   const sortedPeople = [...people].sort((a, b) => Number(Boolean(a.archived)) - Number(Boolean(b.archived)));
 
   const removePersonWithMotion = async (person: Person) => {
@@ -135,33 +129,18 @@ function ParticipantRoster({
                   Edit
                 </Button>
               ) : null}
-              {person.archived ? onRestorePerson && (
+              {!person.archived && !participantIdsWithActivity?.has(person.id) && (
                 <Button
                   type="button"
-                  onClick={() => void Promise.resolve(onRestorePerson(person.id)).catch(() => undefined)}
-                  variant="outline"
+                  onClick={() => setDeleteTarget(person)}
+                  variant="deleteOutline"
                   size="sm"
                   className="gap-1.5"
-                  aria-label={`Restore ${person.name}`}
+                  aria-label={`Delete ${person.name}`}
                 >
-                  <ArchiveRestore className="size-4" aria-hidden />
-                  Restore
+                  <IconBin className="size-5" aria-hidden />
+                  Delete
                 </Button>
-              ) : (usesTripInvites || !participantIdsWithActivity?.has(person.id)) && (
-              <Button
-                type="button"
-                onClick={() => setDeleteTarget(person)}
-                variant={participantIdsWithActivity?.has(person.id) ? "outline" : "deleteOutline"}
-                size="sm"
-                className="gap-1.5"
-                aria-label={`${participantIdsWithActivity?.has(person.id) ? "Archive" : "Delete"} ${person.name}`}
-              >
-                {participantIdsWithActivity?.has(person.id) ? (
-                  <><Archive className="size-4" aria-hidden />Archive</>
-                ) : (
-                  <><IconBin className="size-5" aria-hidden />Delete</>
-                )}
-              </Button>
               )}
             </div>
             {person.archived && (
@@ -185,13 +164,11 @@ function ParticipantRoster({
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null);
         }}
-        visual={archiveTarget ? "default" : "delete"}
-        confirmVariant={archiveTarget ? "default" : "destructive"}
-        title={archiveTarget ? `Archive ${deleteTarget?.name}?` : `Delete ${deleteTarget?.name}?`}
-        description={archiveTarget
-          ? "They’ll stay in existing bills and payments. Restore them from Participants to include them in new bills."
-          : "This person has no bill or payment activity. Deleting them removes them from the participant list."}
-        confirmLabel={archiveTarget ? "Archive" : "Delete"}
+        visual="delete"
+        confirmVariant="destructive"
+        title={`Delete ${deleteTarget?.name}?`}
+        description="This person has no bill or payment activity. Deleting them removes them from the participant list."
+        confirmLabel="Delete"
         onConfirm={async () => {
           if (deleteTarget) {
             await removePersonWithMotion(deleteTarget);
@@ -206,7 +183,6 @@ export default function ParticipantsManager({
   people,
   onAddPerson,
   onRemovePerson,
-  onRestorePerson,
   participantIdsWithActivity,
   onEditPerson,
   notifyOnAdd = true,
@@ -243,7 +219,6 @@ export default function ParticipantsManager({
       <ParticipantRoster
         people={people}
         onRemovePerson={onRemovePerson}
-        onRestorePerson={onRestorePerson}
         participantIdsWithActivity={participantIdsWithActivity}
         onEditPerson={onEditPerson}
         emptyStateText={emptyStateText}

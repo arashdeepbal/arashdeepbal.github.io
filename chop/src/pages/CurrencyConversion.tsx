@@ -48,7 +48,6 @@ export default function CurrencyConversion() {
     eventName,
     loadStatus,
     loadError,
-    revision,
     updateCurrencyConversion,
   } = useTripWorkspace(eventId);
   const currencies = useMemo(
@@ -98,7 +97,7 @@ export default function CurrencyConversion() {
     if (!isComplete || saving) return;
     setSaving(true);
     try {
-      await updateCurrencyConversion(settings, revision);
+      await updateCurrencyConversion(settings);
       toast.success(keepingBothCurrencies ? "Currencies kept separate" : "Currency conversion saved");
       navigate(`/bill/${eventId}`, { state: { section: "summary" } });
     } catch (error) {

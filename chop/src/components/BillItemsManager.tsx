@@ -149,7 +149,6 @@ export default function BillItemsManager({
       amounts: Object.fromEntries(item?.personSplits?.map((split) => [split.personId, String(split.amount)]) ?? []),
       percents: item?.splitPercents ?? {},
       manualPercents: Boolean(item?.splitPercents),
-      revision: item?.revision,
     };
   };
 
@@ -250,7 +249,6 @@ export default function BillItemsManager({
       date: draft.date,
       personSplits,
       splitMode,
-      revision: draft.revision,
       splitPercents: splitMode === "percentage"
         ? Object.fromEntries(shares.map(({ personId, units }) => [personId, ((units ?? 0) / 100).toFixed(2)]))
         : undefined,
@@ -319,7 +317,7 @@ export default function BillItemsManager({
           <ActionButton
             type="button"
             onClick={() => void handleSaveItem()}
-            disabled={people.length === 0 || submitting || draft.revision !== editingItem.revision}
+            disabled={people.length === 0 || submitting}
             className={cn("flex-1", inlineButtonClassName, inactiveClassName)}
             tabIndex={interactive ? 0 : -1}
           >
@@ -612,11 +610,6 @@ export default function BillItemsManager({
             >
               Discard draft
             </Button>
-          )}
-          {editingItem && draft.revision !== editingItem.revision && (
-            <p role="status" className="text-sm text-destructive-action">
-              This bill changed elsewhere. Review the latest version in History before editing it again.
-            </p>
           )}
           {attemptedSave && (!draft.description.trim() || !totalUnits || !paidBy || !sharedWith.length || !validSplit || !draft.date) && (
             <p role="alert" className="text-sm text-destructive-action">

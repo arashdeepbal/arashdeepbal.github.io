@@ -25,5 +25,4 @@ export type BillItem = {
   personSplits?: PersonSplit[];
   splitMode?: SplitMode;
   splitPercents?: Record<string, string>;
-  revision?: number;
 };
