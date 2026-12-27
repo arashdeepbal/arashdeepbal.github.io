@@ -408,15 +408,17 @@ export default function BillItemsManager({
               placeholder="Select who paid"
             />
 
-            <div className="space-y-2.5">
+            <div className="min-w-0 space-y-2.5">
               <Label htmlFor="expense-date">Date</Label>
-              <Input
-                id="expense-date"
-                type="date"
-                className="expense-date-input pe-12"
-                value={draft.date}
-                onChange={(event) => updateDraft({ date: event.target.value })}
-              />
+              <div className="h-12 overflow-hidden rounded-md border border-input bg-background px-3.5 ring-offset-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 has-[:disabled]:opacity-50">
+                <Input
+                  id="expense-date"
+                  type="date"
+                  className="expense-date-input block h-full min-h-0 min-w-0 max-w-full appearance-none border-0 bg-transparent p-0 focus-visible:ring-0 focus-visible:ring-offset-0 dark:[color-scheme:dark]"
+                  value={draft.date}
+                  onChange={(event) => updateDraft({ date: event.target.value })}
+                />
+              </div>
             </div>
           </div>
 

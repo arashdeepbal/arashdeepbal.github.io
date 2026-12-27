@@ -79,6 +79,7 @@ export function CurrencyBottomSheet({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchResultsRef = useRef<HTMLDivElement>(null);
   const current = getCurrencyByValue(value);
   const showLabel = !hideLabel && !compact;
   const fallbackLabel = emptyOption?.value === value ? emptyOption.label : value || "Select currency";
@@ -188,6 +189,7 @@ export function CurrencyBottomSheet({
         title="Select currency"
         description="Search for and choose a currency for this bill."
         fitVisualViewport
+        scrollRegionRef={searchResultsRef}
         headerContent={
           <div className="relative">
             <Search
@@ -198,7 +200,10 @@ export function CurrencyBottomSheet({
               ref={searchInputRef}
               type="search"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                searchResultsRef.current?.scrollTo({ top: 0 });
+              }}
               placeholder="Search by name or code"
               className="h-10 pl-9"
               autoComplete="off"

@@ -1,4 +1,4 @@
-import type { ComponentProps, CSSProperties, ReactNode } from "react";
+import type { ComponentProps, CSSProperties, ReactNode, Ref } from "react";
 import {
   FormSubpageBottomBar,
   FormSubpageHeader,
@@ -158,6 +158,7 @@ interface SelectionBottomSheetProps {
   headerClassName?: string;
   maxHeightClassName?: string;
   fitVisualViewport?: boolean;
+  scrollRegionRef?: Ref<HTMLDivElement>;
 }
 
 function useBottomSheetViewport(enabled: boolean) {
@@ -165,6 +166,7 @@ function useBottomSheetViewport(enabled: boolean) {
   return viewport && {
     bottom: viewport.bottom,
     "--bottom-sheet-viewport-height": `calc(${viewport.height}px - var(--safe-area-top))`,
+    "--bottom-sheet-viewport-bottom": `${viewport.bottom}px`,
   } as CSSProperties;
 }
 
@@ -180,6 +182,7 @@ export function SelectionBottomSheet({
   headerClassName,
   maxHeightClassName = "max-h-[min(94dvh,800px,var(--bottom-sheet-viewport-height,100dvh))]",
   fitVisualViewport = false,
+  scrollRegionRef,
 }: SelectionBottomSheetProps) {
   const viewportStyle = useBottomSheetViewport(open && fitVisualViewport);
 
@@ -194,23 +197,39 @@ export function SelectionBottomSheet({
       className={cn(
         maxHeightClassName,
         "pb-[var(--safe-area-bottom)]",
+        fitVisualViewport && "h-[var(--bottom-sheet-viewport-height,100dvh)]",
         contentClassName
       )}
     >
-      <FormSubpageHeader
-        variant="title-close"
-        title={title}
-        onBack={() => onOpenChange(false)}
-        titleElement="h2"
-        titleAriaHidden
-        className={headerClassName}
-      />
-      {headerContent ? (
-        <div className="w-full shrink-0 px-4 py-4">{headerContent}</div>
-      ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        {children}
+      <div className={fitVisualViewport ? "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain" : "contents"}>
+        <FormSubpageHeader
+          variant="title-close"
+          title={title}
+          onBack={() => onOpenChange(false)}
+          titleElement="h2"
+          titleAriaHidden
+          className={headerClassName}
+        />
+        {headerContent ? (
+          <div className="w-full shrink-0 px-4 py-4">{headerContent}</div>
+        ) : null}
+        <div
+          ref={scrollRegionRef}
+          className={cn(
+            "flex-1 overflow-y-auto",
+            // Leave a usable list even when the keyboard leaves less room than the header needs.
+            fitVisualViewport ? "min-h-20" : "min-h-0 overscroll-contain"
+          )}
+        >
+          {children}
+        </div>
       </div>
+      {fitVisualViewport && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-full h-[var(--bottom-sheet-viewport-bottom,0px)] bg-background"
+        />
+      )}
     </BottomSheetFrame>
   );
 }
