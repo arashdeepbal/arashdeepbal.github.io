@@ -20,6 +20,7 @@ interface CurrencyBottomSheetProps {
   onValueChange: (value: string) => void;
   label: string;
   hideLabel?: boolean;
+  compact?: boolean;
   /** Stored `value` fields from bill line items, first-seen order (may include unknown codes). */
   usedCurrencyValues?: string[];
   /** Limits selection to these stored currency values when a screen has a fixed set. */
@@ -70,6 +71,7 @@ export function CurrencyBottomSheet({
   onValueChange,
   label,
   hideLabel = false,
+  compact = false,
   usedCurrencyValues = [],
   availableCurrencyValues,
   emptyOption,
@@ -78,6 +80,8 @@ export function CurrencyBottomSheet({
   const [search, setSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const current = getCurrencyByValue(value);
+  const showLabel = !hideLabel && !compact;
+  const fallbackLabel = emptyOption?.value === value ? emptyOption.label : value || "Select currency";
 
   const usedInTrip = useMemo((): BillCurrency[] => {
     const list: BillCurrency[] = [];
@@ -132,31 +136,34 @@ export function CurrencyBottomSheet({
   };
 
   return (
-    <div className={hideLabel ? undefined : "space-y-2"}>
-      {!hideLabel ? <Label htmlFor={id}>{label}</Label> : null}
+    <div className={showLabel ? "space-y-2" : undefined}>
+      {showLabel && <Label htmlFor={id}>{label}</Label>}
       <Button
         id={id}
         type="button"
         variant="outline"
-        className="h-auto min-h-12 w-full justify-between gap-2 px-3 py-2.5 text-left font-normal"
+        className={cn(
+          "h-auto min-h-12 w-full justify-between gap-2 px-3 py-2.5 text-left font-normal",
+          compact && "h-12 py-0",
+        )}
         onClick={() => setOpen(true)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={hideLabel ? label : undefined}
+        aria-label={compact ? `${label}, ${current?.fullName ?? fallbackLabel}` : hideLabel ? label : undefined}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-3">
+        <span className={cn("flex min-w-0 flex-1 items-center gap-3", compact && "gap-2")}>
           {current ? (
             <>
-              <span className="shrink-0 text-2xl leading-none" aria-hidden>
+              <span className={cn("shrink-0 text-2xl leading-none", compact && "text-xl")} aria-hidden>
                 {current.flag}
               </span>
               <span className="min-w-0 flex-1 text-left">
-                <span className="block text-base font-semibold text-foreground">
+                <span className={cn("block text-base font-semibold text-foreground", compact && "text-sm")}>
                   {current.iso}
                 </span>
-                <span className="line-clamp-1 text-sm text-muted-foreground">
-                  {current.fullName}
-                </span>
+                {!compact && (
+                  <span className="line-clamp-1 text-sm text-muted-foreground">{current.fullName}</span>
+                )}
               </span>
             </>
           ) : (
@@ -166,13 +173,13 @@ export function CurrencyBottomSheet({
                   {emptyOption.emoji}
                 </span>
               ) : null}
-              <span className="text-muted-foreground">
-                {emptyOption?.value === value ? emptyOption.label : value || "Select currency"}
+              <span className={cn("text-muted-foreground", compact && "truncate text-sm")}>
+                {fallbackLabel}
               </span>
             </>
           )}
         </span>
-        <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
+        <ChevronsUpDown className={cn("size-4 shrink-0 opacity-50", compact && "size-3.5")} aria-hidden />
       </Button>
 
       <SelectionBottomSheet

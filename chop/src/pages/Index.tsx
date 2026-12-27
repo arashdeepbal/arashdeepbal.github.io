@@ -7,9 +7,7 @@ import { toast } from "@/lib/app-toast";
 import { Person, BillItem } from "@/types";
 import { ParticipantFormSheet } from "@/components/ParticipantFormSheet";
 import { ParticipantOnboardingForm } from "@/components/ParticipantOnboardingForm";
-import { createParticipantDraft } from "@/lib/participant-draft";
 import { TripEditSheet } from "@/components/TripEditSheet";
-import { TripAccessOnboarding } from "@/components/TripAccessOnboarding";
 import ParticipantsManager from "@/components/ParticipantsManager";
 import BillItemsManager from "@/components/BillItemsManager";
 import BillSummary from "@/components/BillSummary";
@@ -25,6 +23,7 @@ import {
 import { isConflict, TripAmountPrecisionError } from "@/services/database";
 import { useTripWorkspace, type PaymentRequest } from "@/hooks/use-trip-workspace";
 import { rememberRecentTrip } from "@/lib/recent-trips";
+import { summarizeParticipantActivity } from "@/lib/participant-activity";
 
 const TRIP_PAGE_TITLES: Record<Exclude<TripNavSection, "participants">, string> = {
   bill: "Add a bill",
@@ -51,10 +50,11 @@ export default function Index() {
   const { state: navigationState } = useLocation();
   const {
     people,
+    participantArchiveAvailable,
     billItems,
     settlements,
     eventName,
-    setEventName,
+    renameTrip,
     currencyConversion,
     loadStatus,
     loadError,
@@ -62,6 +62,7 @@ export default function Index() {
     addPerson,
     saveInitialParticipants,
     removePerson,
+    setPersonArchived,
     updatePerson,
     addBill,
     updateBill,
@@ -69,12 +70,6 @@ export default function Index() {
     settleDebt,
     removeSettlement,
   } = useTripWorkspace(eventId);
-  /** Local-only list before setup is finished when the trip has no saved participants. */
-  const [pendingPeople, setPendingPeople] = useState<Person[]>(() => [
-    createParticipantDraft(),
-  ]);
-  const [savingPendingParticipants, setSavingPendingParticipants] = useState(false);
-  const [showTripAccessOnboarding, setShowTripAccessOnboarding] = useState(false);
   /** Default for new line items: stored `value` in `BILL_CURRENCIES` (e.g. `$` for USD). */
   const activeCurrency = "$";
   const [navSection, setNavSection] = useState<TripNavSection>(() => navigationState?.section === "summary" ? "summary" : "bill");
@@ -91,14 +86,16 @@ export default function Index() {
   >(null);
   const [tripEditSheetOpen, setTripEditSheetOpen] = useState(false);
   const [editingBillItemId, setEditingBillItemId] = useState<string | null>(null);
+  const [historyParticipantFilter, setHistoryParticipantFilter] = useState<{ ids: string[]; reviewingRemoval: boolean }>({
+    ids: [],
+    reviewingRemoval: false,
+  });
   const [tripHeaderCompact, setTripHeaderCompact] = useState(false);
   const tripHeaderSentinelRef = useRef<HTMLDivElement>(null);
 
-  const participantIdsWithActivity = new Set([
-    ...billItems.flatMap((item) => [item.paidBy, ...item.sharedWith, ...(item.personSplits ?? []).map((split) => split.personId)]),
-    ...settlements.flatMap((payment) => [payment.from_person_id, payment.to_person_id]),
-  ].filter((id): id is string => id !== null));
   const showParticipantOnboarding = loadStatus === "ready" && people.length === 0;
+  const editingBillItem = billItems.find((item) => item.id === editingBillItemId) ?? null;
+  const hasActiveParticipants = people.some((person) => !person.archived);
   const showEmptyBillAction =
     billItems.length === 0 &&
     settlements.length === 0 &&
@@ -110,7 +107,7 @@ export default function Index() {
 
   const tripPageTitle =
     navSection === "participants"
-      ? `Participants (${people.length})`
+      ? "Participants"
       : navSection === "bill" && editingBillItemId
         ? "Edit expense"
         : navSection === "summary" && summaryHasDebtEntries
@@ -138,7 +135,6 @@ export default function Index() {
       !eventId ||
       loadStatus !== "ready" ||
       showParticipantOnboarding ||
-      showTripAccessOnboarding ||
       !("IntersectionObserver" in window)
     ) {
       setTripHeaderCompact(false);
@@ -155,18 +151,7 @@ export default function Index() {
     observer.observe(sentinel);
 
     return () => observer.disconnect();
-  }, [
-    eventId,
-    loadStatus,
-    showParticipantOnboarding,
-    showTripAccessOnboarding,
-  ]);
-
-  useEffect(() => {
-    if (people.length > 0) {
-      setPendingPeople([]);
-    }
-  }, [people.length]);
+  }, [eventId, loadStatus, showParticipantOnboarding]);
 
   useEffect(() => {
     if (loadStatus !== "ready" || !eventId || !eventName.trim()) return;
@@ -176,12 +161,6 @@ export default function Index() {
       document.title = "Chop Chop! - Split Your Bills Easily";
     };
   }, [eventId, eventName, loadStatus]);
-
-  useEffect(() => {
-    if (showParticipantOnboarding && pendingPeople.length === 0) {
-      setPendingPeople([createParticipantDraft()]);
-    }
-  }, [showParticipantOnboarding, pendingPeople.length]);
 
   useEffect(() => {
     if (navSection !== "participants") {
@@ -221,7 +200,6 @@ export default function Index() {
   const handleRemovePerson = async (personId: string) => {
     try {
       await removePerson(personId);
-      toast.success("Participant deleted");
     } catch (error) {
       toast.error("Couldn’t remove the participant");
       throw error;
@@ -229,11 +207,6 @@ export default function Index() {
   };
 
   const handleUpdatePerson = async (person: Person) => {
-    if (people.length === 0) {
-      setPendingPeople((prev) => prev.map((p) => (p.id === person.id ? person : p)));
-      toast.success("Participant updated", { id: "participant-update" });
-      return;
-    }
     try {
       await updatePerson(person);
       toast.success("Participant updated", { id: "participant-update" });
@@ -244,37 +217,17 @@ export default function Index() {
     }
   };
 
-  const handleOnboardingCreateTrip = async (confirmedPeople: Person[]) => {
+  const handleSaveInitialParticipants = async (participants: Person[]) => {
     if (!eventId) return;
-    const participantsToSave = confirmedPeople
-      .map((person) => ({ ...person, name: person.name.trim() }))
-      .filter((person) => person.name.length > 0);
-
-    if (participantsToSave.length === 0) {
-      toast.error("Add at least one participant to continue");
-      return;
-    }
-    const normalizedNames = participantsToSave.map((person) =>
-      person.name.toLowerCase(),
-    );
-    if (new Set(normalizedNames).size !== normalizedNames.length) {
-      toast.error("Each participant needs a unique name");
-      return;
-    }
-
-    setSavingPendingParticipants(true);
     try {
-      await saveInitialParticipants(participantsToSave);
-      setPendingPeople([]);
-      setShowTripAccessOnboarding(true);
+      await saveInitialParticipants(participants);
+      handleNavSectionChange("bill");
       toast.success("Participants saved.", { id: "participants-save" });
     } catch (error) {
       console.error("Error saving participants:", error);
       toast.error("Failed to save participants. Please try again.", {
         id: "participants-save",
       });
-    } finally {
-      setSavingPendingParticipants(false);
     }
   };
 
@@ -385,46 +338,29 @@ export default function Index() {
 
   return (
     <div className="min-h-screen bg-card">
-      <main
-        className={
-          showParticipantOnboarding || showTripAccessOnboarding
-            ? "app-page"
-            : "app-page pt-4"
-        }
-      >
+      <main className={showParticipantOnboarding ? "app-page pt-6" : "app-page pt-4"}>
         {showParticipantOnboarding ? (
-          <>
-            <div className="w-full space-y-6">
-              <IllustratedState
-                as="header"
-                className="gap-3"
-                illustration={
-                  <img
-                    src={`${import.meta.env.BASE_URL}illustrations/participants.webp`}
-                    alt=""
-                    width={180}
-                    height={180}
-                    className="empty-state-illustration"
-                    decoding="async"
-                  />
-                }
-                title="Add participants"
-                titleAs="h1"
-              />
-              <ParticipantOnboardingForm
-                people={pendingPeople}
-                onPeopleChange={setPendingPeople}
-                onCreateTrip={handleOnboardingCreateTrip}
-                saving={savingPendingParticipants}
-              />
-            </div>
-          </>
-        ) : showTripAccessOnboarding && eventId ? (
-          <TripAccessOnboarding
-            tripId={eventId}
-            tripName={eventName}
-            onContinue={() => setShowTripAccessOnboarding(false)}
-          />
+          <div className="space-y-5">
+            <IllustratedState
+              as="header"
+              className="gap-1"
+              illustration={
+                <img
+                  src={`${import.meta.env.BASE_URL}illustrations/participants.webp`}
+                  alt=""
+                  width={180}
+                  height={180}
+                  className="empty-state-illustration mb-2"
+                  decoding="async"
+                />
+              }
+              title="Who’s on this trip?"
+              titleAs="h1"
+              description="Add anyone who’ll pay or split bills. Include yourself if you’re taking part."
+              descriptionClassName="text-sm leading-relaxed"
+            />
+            <ParticipantOnboardingForm key={eventId} onContinue={handleSaveInitialParticipants} />
+          </div>
         ) : (
           <>
             {eventId && (
@@ -453,21 +389,33 @@ export default function Index() {
             >
               {eventId && navSection === "bill" && (
                 <div className="space-y-6">
-                  <BillItemsManager
-                    key={`${eventId}:${editingBillItemId ?? "new"}`}
-                    people={people}
-                    billItems={billItems}
-                    tripId={eventId}
-                    activeCurrency={activeCurrency}
-                    onAddItem={handleAddBillItem}
-                    editingItem={
-                      editingBillItemId
-                        ? billItems.find((item) => item.id === editingBillItemId) ?? null
-                        : null
-                    }
-                    onUpdateItem={handleUpdateBillItem}
-                    onCancelEdit={() => setEditingBillItemId(null)}
-                  />
+                  {editingBillItemId && !editingBillItem ? (
+                    <IllustratedState
+                      className="gap-3 py-8"
+                      title="This expense is no longer available"
+                      titleClassName="text-lg"
+                      actions={<Button onClick={() => handleNavSectionChange("history")}>Go to History</Button>}
+                    />
+                  ) : editingBillItem || hasActiveParticipants ? (
+                    <BillItemsManager
+                      key={`${eventId}:${editingBillItemId ?? "new"}`}
+                      people={people}
+                      billItems={billItems}
+                      tripId={eventId}
+                      activeCurrency={activeCurrency}
+                      onAddItem={handleAddBillItem}
+                      editingItem={editingBillItem}
+                      onUpdateItem={handleUpdateBillItem}
+                      onCancelEdit={() => setEditingBillItemId(null)}
+                    />
+                  ) : (
+                    <IllustratedState
+                      className="gap-3 py-8"
+                      title="No active participants"
+                      titleClassName="text-lg"
+                      actions={<Button onClick={() => handleNavSectionChange("participants")}>Go to participants</Button>}
+                    />
+                  )}
                 </div>
               )}
 
@@ -492,11 +440,19 @@ export default function Index() {
               {eventId && navSection === "participants" && (
                 <div className="space-y-6">
                   <ParticipantsManager
+                    key={eventId}
                     mode="list"
                     people={people}
                     onAddPerson={handleAddPerson}
                     onRemovePerson={handleRemovePerson}
-                    participantIdsWithActivity={participantIdsWithActivity}
+                    onSetArchived={participantArchiveAvailable ? setPersonArchived : undefined}
+                    getParticipantActivity={(id) =>
+                      summarizeParticipantActivity({ billItems, people, settlements, currencyConversion }, id)
+                    }
+                    onReviewParticipantEntries={(id) => {
+                      setHistoryParticipantFilter({ ids: [id], reviewingRemoval: true });
+                      handleNavSectionChange("history");
+                    }}
                     onEditPerson={(p) => {
                       setParticipantsEditParticipantId(p.id);
                       setParticipantsAddView(false);
@@ -512,6 +468,12 @@ export default function Index() {
                     billItems={billItems}
                     people={people}
                     settlements={settlements}
+                    participantIds={historyParticipantFilter.ids}
+                    reviewingRemoval={historyParticipantFilter.reviewingRemoval}
+                    onParticipantIdsChange={(ids) => setHistoryParticipantFilter((current) => ({
+                      ids,
+                      reviewingRemoval: current.reviewingRemoval && ids.length === 1 && ids[0] === current.ids[0],
+                    }))}
                     onRemoveItem={handleRemoveBillItem}
                     onRemoveSettlement={handleRemoveSettlement}
                     onEditItem={(item) => {
@@ -591,9 +553,8 @@ export default function Index() {
               <TripEditSheet
                 open={tripEditSheetOpen}
                 onOpenChange={setTripEditSheetOpen}
-                eventId={eventId}
                 tripName={eventName}
-                onSaved={setEventName}
+                onSave={renameTrip}
               />
             )}
 

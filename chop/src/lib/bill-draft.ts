@@ -1,6 +1,7 @@
 import type { SplitMode } from "@/types";
 
 export interface BillDraft {
+  requestId?: string;
   description: string;
   amount: string;
   currency: string;

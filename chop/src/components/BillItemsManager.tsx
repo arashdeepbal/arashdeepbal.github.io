@@ -158,7 +158,6 @@ export default function BillItemsManager({
   const [submitting, setSubmitting] = useState(false);
   const [attemptedSave, setAttemptedSave] = useState(false);
   const submittingRef = useRef(false);
-  const billRequestId = useRef<string>();
   const saveFeedback = useTransientFeedback(1200);
   const inlineActionsRef = useRef<HTMLDivElement>(null);
   const inlineActionsVisible = useInlineBillActionsVisibility(inlineActionsRef);
@@ -215,7 +214,6 @@ export default function BillItemsManager({
     setDraft(defaults());
     setAttemptedSave(false);
     setDirty(false);
-    billRequestId.current = undefined;
     onCancelEdit?.();
   };
 
@@ -238,9 +236,10 @@ export default function BillItemsManager({
       personSplits = shares.map(({ personId, units }) => ({ personId, amount: (units ?? 0) / scale }));
     }
 
-    billRequestId.current ??= crypto.randomUUID();
+    const requestId = billId ?? draft.requestId ?? crypto.randomUUID();
+    const submittedDraft = billId ? draft : { ...draft, requestId };
     const item: BillItem = {
-      id: billId ?? billRequestId.current,
+      id: requestId,
       description: draft.description.trim(),
       amount,
       paidBy: paidBy.id,
@@ -256,15 +255,16 @@ export default function BillItemsManager({
 
     submittingRef.current = true;
     setSubmitting(true);
+    setDraft(submittedDraft);
+    storeBillDraft(tripId, billId, submittedDraft);
     try {
       if (editingItem && onUpdateItem) await onUpdateItem(item);
       else await onAddItem(item);
-      if (JSON.stringify(readBillDraft(tripId, billId)) === JSON.stringify(draft)) {
+      if (JSON.stringify(readBillDraft(tripId, billId)) === JSON.stringify(submittedDraft)) {
         storeBillDraft(tripId, billId, null);
       }
       setDraft(defaults(null, item));
       setDirty(false);
-      billRequestId.current = undefined;
       setAttemptedSave(false);
       if (!editingItem) {
         saveFeedback.trigger();
@@ -317,7 +317,7 @@ export default function BillItemsManager({
           <ActionButton
             type="button"
             onClick={() => void handleSaveItem()}
-            disabled={people.length === 0 || submitting}
+            disabled={selectablePeople.length === 0 || submitting}
             className={cn("flex-1", inlineButtonClassName, inactiveClassName)}
             tabIndex={interactive ? 0 : -1}
           >
@@ -331,7 +331,7 @@ export default function BillItemsManager({
       <ActionButton
         type="button"
         onClick={() => void handleSaveItem()}
-        disabled={people.length === 0 || submitting || saveFeedback.active}
+        disabled={selectablePeople.length === 0 || submitting || saveFeedback.active}
         className={cn(
           presentation === "inline" && "w-full",
           inlineButtonClassName,
@@ -374,29 +374,30 @@ export default function BillItemsManager({
               />
             </div>
 
-            {/* Amount — own row, then currency on the next line */}
             <div className="space-y-2.5">
               <Label htmlFor="amount">Amount</Label>
-              <Input
-                id="amount"
-                type="text"
-                inputMode="decimal"
-                value={draft.amount}
-                onChange={(event) => updateDraft({ amount: event.target.value })}
-                aria-invalid={amountIsInvalid || (attemptedSave && !totalUnits)}
-                aria-describedby={amountIsInvalid ? "bill-amount-error" : undefined}
-                placeholder={fractionDigits === 0 ? "0" : "0.00"}
-              />
+              <div className="grid grid-cols-[minmax(0,1fr)_7.25rem] gap-2.5">
+                <Input
+                  id="amount"
+                  type="text"
+                  inputMode="decimal"
+                  value={draft.amount}
+                  onChange={(event) => updateDraft({ amount: event.target.value })}
+                  aria-invalid={amountIsInvalid || (attemptedSave && !totalUnits)}
+                  aria-describedby={amountIsInvalid ? "bill-amount-error" : undefined}
+                  placeholder={fractionDigits === 0 ? "0" : "0.00"}
+                />
+                <CurrencyBottomSheet
+                  id="currency"
+                  value={draft.currency}
+                  onValueChange={(currency) => updateDraft({ currency })}
+                  label="Currency"
+                  usedCurrencyValues={usedCurrencyValues}
+                  compact
+                />
+              </div>
               {amountIsInvalid && <p id="bill-amount-error" className="text-sm text-destructive-action">{amountError}</p>}
             </div>
-
-            <CurrencyBottomSheet
-              id="currency"
-              value={draft.currency}
-              onValueChange={(currency) => updateDraft({ currency })}
-              label="Currency"
-              usedCurrencyValues={usedCurrencyValues}
-            />
 
             <PersonBottomSheet
               id="paidBy"
@@ -464,7 +465,7 @@ export default function BillItemsManager({
               )}
             </div>
             <div role="group" aria-label="People sharing this bill" aria-describedby={splitMode !== "equal" ? "split-status" : undefined} className="grid grid-cols-1 gap-3">
-              {people.length > 0 && (
+              {selectablePeople.length > 0 && (
                 <div
                   className={cn(
                     "flex items-center gap-4 rounded-lg border bg-card px-3 py-3.5 transition-colors",

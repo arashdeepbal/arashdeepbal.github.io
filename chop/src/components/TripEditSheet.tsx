@@ -3,35 +3,37 @@ import { FormBottomSheet } from "@/components/bottom-sheet-layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { updateEvent } from "@/services/database";
 import { toast } from "@/lib/app-toast";
 
 interface TripEditSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  eventId: string;
   /** Current trip name from parent; resets the field when the sheet opens. */
   tripName: string;
-  onSaved?: (name: string) => void;
+  onSave: (name: string) => Promise<void>;
 }
 
 export function TripEditSheet({
   open,
   onOpenChange,
-  eventId,
   tripName,
-  onSaved,
+  onSave,
 }: TripEditSheetProps) {
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpen.current) setName(tripName);
+    wasOpen.current = open;
+  }, [open, tripName]);
 
   useEffect(() => {
     if (!open) return;
-    setName(tripName);
     const id = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(id);
-  }, [open, tripName]);
+  }, [open]);
 
   const handleClose = () => {
     if (!submitting) {
@@ -47,8 +49,7 @@ export function TripEditSheet({
     }
     setSubmitting(true);
     try {
-      await updateEvent(eventId, trimmed);
-      onSaved?.(trimmed);
+      await onSave(trimmed);
       toast.success("Trip updated", { id: "trip-edit" });
       onOpenChange(false);
     } catch (e) {

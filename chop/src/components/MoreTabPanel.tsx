@@ -225,6 +225,9 @@ export default function MoreTabPanel({
                 </FeedbackIcon>
                 <span className="text-foreground">Copy access code</span>
               </span>
+              <span className="shrink-0 text-base font-normal tabular-nums text-muted-foreground">
+                {tripId}
+              </span>
             </Button>
           </li>}
           <li>
@@ -307,7 +310,7 @@ export default function MoreTabPanel({
                   alt=""
                   width={72}
                   height={72}
-                  className="mb-2 size-16 object-contain sm:size-[4.5rem]"
+                  className="mb-2 size-[72px] max-w-full object-contain"
                   decoding="async"
                 />
                 <h3 className="text-base font-semibold leading-snug text-foreground">{title}</h3>

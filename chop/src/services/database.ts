@@ -2,12 +2,14 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Json, Tables } from "@/integrations/supabase/types";
 import { parseCurrencyConversion, type CurrencyConversionSettings } from "@/lib/currency-conversion";
 import { getLocalDateKey } from "@/lib/local-date-key";
+import { billIncludesParticipant, paymentIncludesParticipant } from "@/lib/participant-activity";
 import type { BillItem, Person } from "@/types";
 export type IndividualSettlement = Tables<"individual_settlements">;
 
 export interface TripSnapshot {
   name: string;
   currencyConversion: CurrencyConversionSettings | null;
+  participantArchiveAvailable: boolean;
   people: Person[];
   billItems: BillItem[];
   settlements: IndividualSettlement[];
@@ -63,7 +65,8 @@ export async function getTripSnapshot(eventId: string): Promise<TripSnapshot> {
   if (!event) throw new TripNotFoundError();
 
   const [people, bills, settlements] = await Promise.all([
-    supabase.from("participants").select("id, name, avatar_seed").eq("event_id", eventId).order("created_at"),
+    // A wildcard read also works while a deployment is waiting for the archive column.
+    supabase.from("participants").select("*").eq("event_id", eventId).order("created_at"),
     supabase.from("bill_items").select("*, bill_item_shares(participant_id)").eq("event_id", eventId).order("created_at"),
     supabase.from("individual_settlements").select("*").eq("event_id", eventId).order("created_at"),
   ]);
@@ -74,10 +77,12 @@ export async function getTripSnapshot(eventId: string): Promise<TripSnapshot> {
   return {
     name: event.name,
     currencyConversion: parseCurrencyConversion(event.currency_conversion),
+    participantArchiveAvailable: people.data.some((person) => "archived_at" in person),
     people: people.data.map((person) => ({
       id: person.id,
       name: person.name,
       avatarSeed: person.avatar_seed,
+      archived: Boolean(person.archived_at),
     })),
     billItems: bills.data.map(mapBill),
     settlements: settlements.data,
@@ -112,16 +117,21 @@ export async function savePeople(eventId: string, people: Person[], create: bool
 
 export async function deleteParticipant(eventId: string, participantId: string) {
   const trip = await getTripSnapshot(eventId);
-  const usedInBill = trip.billItems.some((bill) =>
-    bill.paidBy === participantId || bill.sharedWith.includes(participantId)
-    || bill.personSplits?.some((split) => split.personId === participantId)
-  );
-  const usedInPayment = trip.settlements.some((payment) =>
-    payment.from_person_id === participantId || payment.to_person_id === participantId
-  );
+  if (trip.people.some((person) => person.id === participantId && person.archived)) {
+    throw new Error("Restore this participant before deleting them.");
+  }
+  const usedInBill = trip.billItems.some((bill) => billIncludesParticipant(bill, participantId));
+  const usedInPayment = trip.settlements.some((payment) => paymentIncludesParticipant(payment, participantId));
   if (usedInBill || usedInPayment) throw new Error("This participant has trip activity.");
 
   const { error } = await supabase.from("participants").delete().eq("event_id", eventId).eq("id", participantId);
+  if (error) throw error;
+}
+
+export async function setParticipantArchived(eventId: string, participantId: string, archived: boolean) {
+  const { error } = await supabase.from("participants")
+    .update({ archived_at: archived ? new Date().toISOString() : null })
+    .eq("event_id", eventId).eq("id", participantId).select("id").single();
   if (error) throw error;
 }
 
@@ -165,14 +175,17 @@ export async function saveBill(eventId: string, item: BillItem, editing: boolean
   const fields = billFields(item);
   if (!editing) {
     const { error } = await supabase.from("bill_items").insert({ ...fields, id: item.id, event_id: eventId });
-    if (error) throw error;
-    try {
-      await addShares(item.id, item.sharedWith);
-    } catch (error) {
-      await deleteBillItem(eventId, item.id);
-      throw error;
+    if (!error) {
+      try {
+        await addShares(item.id, item.sharedWith);
+      } catch (error) {
+        await deleteBillItem(eventId, item.id);
+        throw error;
+      }
+      return item;
     }
-    return item;
+    if (error.code !== "23505") throw error;
+    // A retry uses the same bill ID. Reconcile the saved bill and its shares.
   }
 
   const { data: previous, error: readError } = await supabase.from("bill_items")

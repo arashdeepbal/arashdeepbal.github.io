@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
-import { ArrowRight, Search, Undo2 } from "lucide-react";
+import { ArrowRight, Search, Undo2, X } from "lucide-react";
 import { BillItem, Person } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -23,11 +23,16 @@ import { REMOVED_PARTICIPANT_LABEL } from "@/lib/participant-avatar";
 import { cn } from "@/lib/utils";
 import { waitForMotion } from "@/lib/motion";
 import { IllustratedState } from "@/components/IllustratedState";
+import { HistoryParticipantFilter } from "@/components/HistoryParticipantFilter";
+import { billIncludesParticipant, paymentIncludesParticipant } from "@/lib/participant-activity";
 
 interface ExpenseHistoryProps {
   billItems: BillItem[];
   people: Person[];
   settlements: IndividualSettlement[];
+  participantIds: string[];
+  onParticipantIdsChange: (ids: string[]) => void;
+  reviewingRemoval?: boolean;
   onRemoveItem?: (id: string) => void | Promise<void>;
   onRemoveSettlement?: (id: string) => void | Promise<void>;
   onEditItem?: (item: BillItem) => void;
@@ -53,6 +58,11 @@ interface HistoryItem {
 }
 
 const INITIAL_VISIBLE_DATE_GROUPS = 4;
+const ENTRY_TYPE_FILTER_CLASS = "px-3 data-[state=on]:border-primary data-[state=on]:bg-primary/5 data-[state=on]:text-primary";
+const ENTRY_TYPE_FILTERS = [
+  { value: "expense", label: "Expenses" },
+  { value: "settlement", label: "Payments" },
+] as const;
 
 /** Prefer stored splits; otherwise allocate the total with currency precision. */
 function getDisplayPersonSplits(item: HistoryItem) {
@@ -69,6 +79,9 @@ export default function ExpenseHistory({
   billItems,
   people,
   settlements,
+  participantIds,
+  onParticipantIdsChange,
+  reviewingRemoval = false,
   onRemoveItem,
   onRemoveSettlement,
   onEditItem,
@@ -81,6 +94,7 @@ export default function ExpenseHistory({
   const [visibleDateGroups, setVisibleDateGroups] = useState(
     INITIAL_VISIBLE_DATE_GROUPS,
   );
+  const filterRowRef = useRef<HTMLDivElement>(null);
 
   const getPersonNameById = useCallback(
     (id: string) =>
@@ -120,11 +134,25 @@ export default function ExpenseHistory({
     );
   }, [billItems, getPersonNameById, settlements]);
 
+  const selectedPeople = useMemo(
+    () => people.filter((person) => participantIds.includes(person.id)),
+    [participantIds, people],
+  );
+  const participantItems = useMemo(() => {
+    if (selectedPeople.length === 0) return sortedItems;
+    return sortedItems.filter(({ billItem, settlement }) => selectedPeople.some(({ id }) =>
+      (billItem && billIncludesParticipant(billItem, id))
+      || (settlement && paymentIncludesParticipant(settlement, id))
+    ));
+  }, [selectedPeople, sortedItems]);
   const showHistorySearch = sortedItems.length > 0;
+  const filtersActive = entryType !== "all" || selectedPeople.length > 0 || query.trim() !== "";
+  const noLinkedEntries = selectedPeople.length > 0 && participantItems.length === 0;
+  const reviewedParticipant = reviewingRemoval && selectedPeople.length === 1 ? selectedPeople[0] : undefined;
 
   const filteredItems = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    return sortedItems.filter((item) => {
+    return participantItems.filter((item) => {
       if (entryType !== "all" && item.type !== entryType) return false;
       if (!normalizedQuery) return true;
       const involvedPeople =
@@ -147,7 +175,7 @@ export default function ExpenseHistory({
         .toLowerCase();
       return searchableText.includes(normalizedQuery);
     });
-  }, [entryType, getPersonNameById, query, sortedItems]);
+  }, [entryType, getPersonNameById, query, participantItems]);
 
   const groupedItems = useMemo(() => {
     const groups = new Map<string, HistoryItem[]>();
@@ -162,13 +190,17 @@ export default function ExpenseHistory({
 
   useEffect(() => {
     setVisibleDateGroups(INITIAL_VISIBLE_DATE_GROUPS);
-  }, [entryType, query]);
+  }, [entryType, participantIds, query]);
+
+  useLayoutEffect(() => {
+    if (filterRowRef.current) filterRowRef.current.scrollLeft = 0;
+  }, [entryType, participantIds]);
 
   useEffect(() => {
     if (!showHistorySearch) setQuery("");
   }, [showHistorySearch]);
 
-  if (billItems.length === 0 && settlements.length === 0) {
+  if (selectedPeople.length === 0 && !showHistorySearch) {
     return (
       <IllustratedState
         className="gap-4 py-10"
@@ -188,6 +220,37 @@ export default function ExpenseHistory({
   }
 
   const visibleGroups = groupedItems.slice(0, visibleDateGroups);
+  const clearFilters = () => {
+    setEntryType("all");
+    setQuery("");
+    if (participantIds.length > 0) onParticipantIdsChange([]);
+  };
+  const entryTypeFilters = (
+    <ToggleGroup
+      key="entry-type"
+      type="single"
+      aria-label="Filter history by entry type"
+      value={entryType === "all" ? "" : entryType}
+      onValueChange={(value) => {
+        if (value === "expense" || value === "settlement") setEntryType(value);
+      }}
+      className="shrink-0 flex-nowrap justify-start gap-2"
+    >
+      {(entryType === "settlement" ? [...ENTRY_TYPE_FILTERS].reverse() : ENTRY_TYPE_FILTERS).map(({ value, label }) => (
+        <ToggleGroupItem key={value} value={value} variant="outline" className={ENTRY_TYPE_FILTER_CLASS}>
+          {label}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+  const participantFilter = (
+    <HistoryParticipantFilter
+      key="participants"
+      people={people}
+      selectedPeople={selectedPeople}
+      onApply={onParticipantIdsChange}
+    />
+  );
 
   return (
     <div className="space-y-6">
@@ -213,25 +276,45 @@ export default function ExpenseHistory({
         </section>
       ) : null}
 
-      <ToggleGroup
-        type="single"
-        aria-label="Filter history by entry type"
-        value={entryType}
-        onValueChange={(value) => {
-          if (value === "all" || value === "expense" || value === "settlement") setEntryType(value);
-        }}
-        className="justify-start"
+      <div
+        ref={filterRowRef}
+        role="group"
+        aria-label="History filters"
+        className="-mx-1 flex flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        <ToggleGroupItem value="all" variant="outline">All</ToggleGroupItem>
-        <ToggleGroupItem value="expense" variant="outline">Expenses</ToggleGroupItem>
-        <ToggleGroupItem value="settlement" variant="outline">Payments</ToggleGroupItem>
-      </ToggleGroup>
+        <Button
+          type="button"
+          variant="outline"
+          className={cn(
+            "h-10 w-11 shrink-0 border-primary p-0 text-primary hover:bg-primary/10",
+            !filtersActive && "bg-primary/5",
+          )}
+          aria-label={filtersActive ? "Clear filters" : "All history"}
+          aria-pressed={filtersActive ? undefined : true}
+          title={filtersActive ? "Clear filters" : undefined}
+          onClick={clearFilters}
+        >
+          <span aria-hidden className="grid place-items-center">
+            <span className={cn("col-start-1 row-start-1 motion-safe:transition-opacity", filtersActive && "opacity-0")}>
+              All
+            </span>
+            <X className={cn("col-start-1 row-start-1 motion-safe:transition-opacity", !filtersActive && "opacity-0")} />
+          </span>
+        </Button>
+        {selectedPeople.length > 0 ? [participantFilter, entryTypeFilters] : [entryTypeFilters, participantFilter]}
+      </div>
 
       {visibleGroups.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
-          <p className="font-medium text-foreground">No matching history</p>
+          <p className="font-medium text-foreground">
+            {noLinkedEntries ? "No linked entries" : "No matching history"}
+          </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Try a different search.
+            {noLinkedEntries && reviewedParticipant
+              ? reviewedParticipant.archived
+                ? `Restore ${reviewedParticipant.name} before deleting them.`
+                : `You can now delete ${reviewedParticipant.name} from Participants.`
+              : "Try changing your filters or search."}
           </p>
         </div>
       ) : null}

@@ -1,240 +1,138 @@
-import { useEffect, useRef, useState } from "react";
-import { Check } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { IconBin, IconPlus } from "@/components/icons/app-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card } from "@/components/ui/card";
 import { createParticipantDraft } from "@/lib/participant-draft";
 import type { Person } from "@/types";
-import { toast } from "@/lib/app-toast";
-import { waitForMotion } from "@/lib/motion";
 
 interface ParticipantOnboardingFormProps {
-  people: Person[];
-  onPeopleChange: (people: Person[]) => void;
-  onCreateTrip: (people: Person[]) => void | Promise<void>;
-  saving?: boolean;
+  onContinue: (people: Person[]) => Promise<void>;
 }
 
-function hasDuplicateName(people: Person[], personToConfirm: Person) {
-  const normalizedName = personToConfirm.name.trim().toLowerCase();
-  return people.some(
-    (person) =>
-      person.id !== personToConfirm.id &&
-      person.name.trim().toLowerCase() === normalizedName,
-  );
-}
+export function ParticipantOnboardingForm({ onContinue }: ParticipantOnboardingFormProps) {
+  const [people, setPeople] = useState<Person[]>(() => [createParticipantDraft()]);
+  const [saving, setSaving] = useState(false);
+  const inputRefs = useRef(new Map<string, HTMLInputElement>());
+  const addPersonButton = useRef<HTMLButtonElement>(null);
 
-export function ParticipantOnboardingForm({
-  people,
-  onPeopleChange,
-  onCreateTrip,
-  saving = false,
-}: ParticipantOnboardingFormProps) {
-  const [confirmedParticipantIds, setConfirmedParticipantIds] = useState<
-    Set<string>
-  >(() => new Set());
-  const [removingParticipantId, setRemovingParticipantId] = useState<string | null>(
-    null,
-  );
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
-  const previousPeopleCount = useRef(people.length);
+  const namedPeople = people
+    .map((person) => ({ ...person, name: person.name.trim() }))
+    .filter((person) => person.name.length > 0);
+  const usedNames = new Set<string>();
+  const duplicateIds = new Set<string>();
+  for (const person of namedPeople) {
+    const normalizedName = person.name.toLowerCase();
+    if (usedNames.has(normalizedName)) duplicateIds.add(person.id);
+    usedNames.add(normalizedName);
+  }
 
-  const confirmedPeople = people.filter((person) =>
-    confirmedParticipantIds.has(person.id),
-  );
-  const hasUnconfirmedParticipant = people.some(
-    (person) => !confirmedParticipantIds.has(person.id),
-  );
+  const canContinue = namedPeople.length > 0 && duplicateIds.size === 0;
 
-  useEffect(() => {
-    if (people.length > previousPeopleCount.current) {
-      const frame = requestAnimationFrame(() => {
-        inputRefs.current[people.length - 1]?.focus();
-      });
-      previousPeopleCount.current = people.length;
-      return () => cancelAnimationFrame(frame);
-    }
-    previousPeopleCount.current = people.length;
-  }, [people.length]);
-
-  useEffect(() => {
-    const personIds = new Set(people.map((person) => person.id));
-    setConfirmedParticipantIds(
-      (current) => new Set([...current].filter((id) => personIds.has(id))),
-    );
-  }, [people]);
-
-  const updateName = (id: string, name: string) => {
-    if (confirmedParticipantIds.has(id)) {
-      setConfirmedParticipantIds((current) => {
-        const next = new Set(current);
-        next.delete(id);
-        return next;
-      });
-    }
-
-    onPeopleChange(
-      people.map((person) => (person.id === id ? { ...person, name } : person)),
-    );
+  const addPerson = () => {
+    const person = createParticipantDraft();
+    // Focus in the tap or key event so mobile browsers can open the keyboard.
+    flushSync(() => setPeople((current) => [...current, person]));
+    inputRefs.current.get(person.id)?.focus();
   };
 
-  const handleDone = (person: Person) => {
-    const name = person.name.trim();
-    if (!name) {
-      toast.error("Please enter a name");
-      return;
-    }
-    if (hasDuplicateName(people, person)) {
-      toast.error("This person already exists");
-      return;
-    }
-
-    onPeopleChange(
-      people.map((currentPerson) =>
-        currentPerson.id === person.id
-          ? { ...currentPerson, name }
-          : currentPerson,
-      ),
-    );
-    setConfirmedParticipantIds((current) => new Set(current).add(person.id));
+  const removePerson = (id: string, fromKeyboard: boolean) => {
+    const remaining = people.filter((person) => person.id !== id);
+    setPeople(remaining.length > 0 ? remaining : [createParticipantDraft()]);
+    addPersonButton.current?.focus({ preventScroll: !fromKeyboard });
   };
 
-  const handleAddAnotherParticipant = () => {
-    if (hasUnconfirmedParticipant) return;
-    onPeopleChange([...people, createParticipantDraft()]);
-  };
-
-  const handleRemoveParticipant = async (id: string) => {
-    setRemovingParticipantId(id);
-    await waitForMotion(200);
-    setConfirmedParticipantIds((current) => {
-      const next = new Set(current);
-      next.delete(id);
-      return next;
-    });
-
-    const remainingPeople = people.filter((person) => person.id !== id);
-    onPeopleChange(
-      remainingPeople.length > 0 ? remainingPeople : [createParticipantDraft()],
-    );
-    setRemovingParticipantId(null);
-  };
-
-  const handleCreateTrip = () => {
-    if (hasUnconfirmedParticipant) {
-      toast.error("Tap Done to confirm each participant");
-      return;
+  const handleContinue = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canContinue || saving) return;
+    setSaving(true);
+    try {
+      await onContinue(namedPeople);
+    } finally {
+      setSaving(false);
     }
-    void onCreateTrip(confirmedPeople);
   };
 
   return (
-    <div className="space-y-4">
-      {people.map((person, index) => {
-        const nameInputId = `onboarding-participant-${person.id}-name`;
-        const isConfirmed = confirmedParticipantIds.has(person.id);
-        const showDeleteAction =
-          people.length > 1 && (isConfirmed || !person.name.trim());
+    <form className="space-y-3" onSubmit={handleContinue}>
+      <div className="space-y-4">
+        {people.map((person, index) => {
+          const inputId = `onboarding-name-${person.id}`;
+          const duplicate = duplicateIds.has(person.id);
 
-        return (
-          <Card
-            key={person.id}
-            asChild
-            className="motion-list-enter motion-removable space-y-4 p-4"
-          >
-            <section
-              data-removing={removingParticipantId === person.id ? "true" : "false"}
-              style={{ animationDelay: `${Math.min(index, 5) * 40}ms` }}
-              aria-labelledby={`onboarding-participant-${person.id}-title`}
-            >
-            <h2
-              id={`onboarding-participant-${person.id}-title`}
-              className="min-w-0 truncate text-base font-semibold text-foreground"
-            >
-              Participant {index + 1}
-            </h2>
-
-            <div className="flex min-w-0 items-center gap-3">
+          return (
+            <div key={person.id} className="motion-list-enter flex items-start gap-2">
               <div className="min-w-0 flex-1">
-                <Label className="sr-only" htmlFor={nameInputId}>
-                  Participant {index + 1} name
-                </Label>
+                <Label className="sr-only" htmlFor={inputId}>Participant {index + 1} name</Label>
                 <Input
                   ref={(element) => {
-                    inputRefs.current[index] = element;
+                    if (element) inputRefs.current.set(person.id, element);
+                    else inputRefs.current.delete(person.id);
                   }}
-                  id={nameInputId}
+                  id={inputId}
                   value={person.name}
-                  onChange={(event) => updateName(person.id, event.target.value)}
-                  placeholder="Name"
-                  className="min-w-0 w-full bg-card"
-                  autoComplete="off"
-                  disabled={saving}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && person.name.trim()) {
-                      event.preventDefault();
-                      handleDone(person);
-                    }
+                  onChange={(event) => {
+                    const name = event.target.value;
+                    setPeople((current) => current.map((entry) => entry.id === person.id ? { ...entry, name } : entry));
                   }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    const next = people[index + 1];
+                    if (next) inputRefs.current.get(next.id)?.focus();
+                    else if (person.name.trim()) addPerson();
+                  }}
+                  placeholder="Name"
+                  autoComplete="off"
+                  autoCapitalize="words"
+                  enterKeyHint="next"
+                  disabled={saving}
+                  aria-invalid={duplicate || undefined}
+                  aria-describedby={duplicate ? `${inputId}-error` : undefined}
+                  className="bg-card aria-invalid:border-destructive-action"
                 />
+                {duplicate && (
+                  <p id={`${inputId}-error`} className="mt-1.5 text-sm text-destructive-action">
+                    This name is already used. Add a nickname to tell them apart.
+                  </p>
+                )}
               </div>
-
-              {showDeleteAction ? (
+              {(people.length > 1 || person.name.length > 0) && (
                 <Button
                   type="button"
                   variant="deleteOutline"
-                  className="h-12 shrink-0 px-4"
-                  onClick={() => void handleRemoveParticipant(person.id)}
-                  aria-label={`Remove participant ${index + 1}`}
+                  size="icon"
+                  className="size-12 shrink-0 rounded-lg [&_svg]:size-5"
+                  aria-label={`Remove ${person.name.trim() || `participant ${index + 1}`}`}
+                  onClick={(event) => removePerson(person.id, event.detail === 0)}
                   disabled={saving}
                 >
-                  <IconBin className="h-5 w-5" />
-                  Delete
-                </Button>
-              ) : isConfirmed ? null : (
-                <Button
-                  type="button"
-                  className="h-12 shrink-0 px-4"
-                  onClick={() => handleDone(person)}
-                  disabled={saving || !person.name.trim()}
-                  aria-label={`Confirm participant ${index + 1}`}
-                >
-                  <Check className="h-4 w-4" />
-                  Done
+                  <IconBin aria-hidden />
                 </Button>
               )}
             </div>
-            </section>
-          </Card>
-        );
-      })}
+          );
+        })}
+      </div>
 
-      {confirmedPeople.length > 0 ? (
-        <>
-          <Button
-            type="button"
-            variant="secondary"
-            className="h-12 w-full gap-2"
-            onClick={handleAddAnotherParticipant}
-            disabled={saving || hasUnconfirmedParticipant}
-          >
-            <IconPlus className="h-5 w-5 shrink-0" />
-            Add another participant
-          </Button>
-          <div className="pt-8">
-            <Button
-              type="button"
-              className="h-12 w-full"
-              onClick={handleCreateTrip}
-              disabled={saving || hasUnconfirmedParticipant}
-            >
-              {saving ? "Saving participants…" : "Finish setup"}
-            </Button>
-          </div>
-        </>
-      ) : null}
-    </div>
+      <div className="grid gap-4">
+        <Button
+          ref={addPersonButton}
+          type="button"
+          variant="secondary"
+          className="h-12 w-full gap-2"
+          onClick={addPerson}
+          disabled={saving}
+        >
+          <IconPlus className="size-5 shrink-0" aria-hidden />
+          Add another person
+        </Button>
+        <div className="h-px bg-border" aria-hidden="true" />
+        <Button type="submit" className="h-12 w-full text-base" disabled={!canContinue || saving}>
+          {saving ? "Saving participants…" : "Continue"}
+        </Button>
+      </div>
+    </form>
   );
 }

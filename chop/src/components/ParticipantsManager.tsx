@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { ArchiveRestore, ChevronDown } from "lucide-react";
 import { IconBin, IconEdit, IconPlus } from "@/components/icons/app-icons";
 import { Input } from "@/components/ui/input";
-import { InfoCallout } from "@/components/ui/info-callout";
 import { Button } from "@/components/ui/button";
+import { InfoCallout } from "@/components/ui/info-callout";
 import { ConfirmBottomSheet } from "@/components/ConfirmBottomSheet";
+import { ParticipantRemovalSheet } from "@/components/ParticipantRemovalSheet";
 import { Person } from "@/types";
 import { toast } from "@/lib/app-toast";
 import { cn } from "@/lib/utils";
@@ -11,6 +13,7 @@ import { createAvatarSeedForChosenEmoji, PARTICIPANT_ANIMAL_EMOJIS } from "@/lib
 import { ParticipantIdentity } from "@/components/ParticipantIdentity";
 import { Card } from "@/components/ui/card";
 import { waitForMotion } from "@/lib/motion";
+import type { ParticipantActivity } from "@/lib/participant-activity";
 
 export function EmojiPickerSection({
   value,
@@ -55,7 +58,9 @@ interface ParticipantsManagerProps {
   people: Person[];
   onAddPerson: (person: Person) => void;
   onRemovePerson: (id: string) => void | Promise<void>;
-  participantIdsWithActivity?: ReadonlySet<string>;
+  onSetArchived?: (id: string, archived: boolean) => Promise<void>;
+  getParticipantActivity?: (id: string) => ParticipantActivity;
+  onReviewParticipantEntries?: (id: string) => void;
   /** Opens participant edit sheet (parent controls sheet). */
   onEditPerson?: (person: Person) => void;
   /** When false, do not show a success toast on each add (e.g. onboarding before saving) */
@@ -74,21 +79,38 @@ interface ParticipantsManagerProps {
 function ParticipantRoster({
   people,
   onRemovePerson,
-  participantIdsWithActivity,
+  onSetArchived,
+  getParticipantActivity,
+  onReviewParticipantEntries,
   onEditPerson,
   emptyStateText,
-  showListHeading = true,
+  showStatusFilter = false,
 }: {
   people: Person[];
   onRemovePerson: (id: string) => void | Promise<void>;
-  participantIdsWithActivity?: ReadonlySet<string>;
+  onSetArchived?: (id: string, archived: boolean) => Promise<void>;
+  getParticipantActivity?: (id: string) => ParticipantActivity;
+  onReviewParticipantEntries?: (id: string) => void;
   onEditPerson?: (person: Person) => void;
   emptyStateText: string;
-  showListHeading?: boolean;
+  showStatusFilter?: boolean;
 }) {
-  const [deleteTarget, setDeleteTarget] = useState<Person | null>(null);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [removingPersonId, setRemovingPersonId] = useState<string | null>(null);
-  const sortedPeople = [...people].sort((a, b) => Number(Boolean(a.archived)) - Number(Boolean(b.archived)));
+  const [archivingPersonId, setArchivingPersonId] = useState<string | null>(null);
+  const [selectedStatus, setSelectedStatus] = useState<"active" | "archived">("active");
+  const statusGroupId = useId();
+  const activePeople = people.filter((person) => !person.archived);
+  const archivedPeople = people.filter((person) => person.archived);
+  const hasArchivedPeople = archivedPeople.length > 0;
+  const showingArchived = showStatusFilter && hasArchivedPeople && selectedStatus === "archived";
+  const visiblePeople = showingArchived ? archivedPeople : activePeople;
+  const deleteTarget = activePeople.find((person) => person.id === deleteTargetId);
+  const activity = deleteTarget && getParticipantActivity?.(deleteTarget.id);
+
+  useEffect(() => {
+    if (!hasArchivedPeople) setSelectedStatus("active");
+  }, [hasArchivedPeople]);
 
   const removePersonWithMotion = async (person: Person) => {
     setRemovingPersonId(person.id);
@@ -100,81 +122,158 @@ function ParticipantRoster({
     }
   };
 
+  const changeArchiveStatus = async (person: Person) => {
+    if (!onSetArchived || archivingPersonId) return;
+    const archived = !person.archived;
+    setArchivingPersonId(person.id);
+    try {
+      await onSetArchived(person.id, archived);
+      if (archived) setDeleteTargetId(null);
+    } catch {
+      toast.error(archived ? "Couldn’t archive the participant" : "Couldn’t restore the participant");
+    } finally {
+      setArchivingPersonId(null);
+    }
+  };
+
+  const renderPerson = (person: Person, index: number) => {
+    const changing = archivingPersonId === person.id;
+
+    return (
+      <Card
+        key={person.id}
+        className="motion-list-enter motion-removable flex flex-wrap items-center justify-between gap-3 p-4"
+        data-removing={removingPersonId === person.id ? "true" : "false"}
+        style={{ animationDelay: `${Math.min(index, 5) * 40}ms` }}
+      >
+        <ParticipantIdentity person={person} size="md" className="gap-3" />
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          {onEditPerson && (
+            <Button
+              type="button"
+              onClick={() => onEditPerson(person)}
+              variant="secondary"
+              size="sm"
+              className="gap-1.5"
+            >
+              <IconEdit className="h-5 w-5 shrink-0" />
+              Edit
+            </Button>
+          )}
+          {!person.archived && (
+            <Button
+              type="button"
+              onClick={() => setDeleteTargetId(person.id)}
+              variant="deleteOutline"
+              size="sm"
+              className="gap-1.5"
+              aria-label={`Delete ${person.name}`}
+            >
+              <IconBin className="size-5" aria-hidden />
+              Delete
+            </Button>
+          )}
+          {onSetArchived && person.archived && (
+            <Button
+              type="button"
+              onClick={() => void changeArchiveStatus(person)}
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              aria-label={`Restore ${person.name}`}
+              aria-busy={changing}
+              disabled={archivingPersonId !== null}
+            >
+              <ArchiveRestore className="size-4" aria-hidden />
+              Restore
+            </Button>
+          )}
+        </div>
+      </Card>
+    );
+  };
+
   return (
-    <div className="space-y-2">
-      {showListHeading ? (
+    <div className="space-y-3">
+      {showStatusFilter && hasArchivedPeople && (
+        <fieldset className="m-0 grid min-w-0 grid-cols-2 gap-1 rounded-lg border-0 bg-muted p-1">
+          <legend className="sr-only">Participant status</legend>
+          {([
+            { value: "active", label: "Active", count: activePeople.length },
+            { value: "archived", label: "Archived", count: archivedPeople.length },
+          ] as const).map(({ value, label, count }) => (
+            <label key={value} className="relative min-w-0 cursor-pointer">
+              <input
+                type="radio"
+                name={statusGroupId}
+                value={value}
+                checked={selectedStatus === value}
+                onChange={() => setSelectedStatus(value)}
+                className="peer sr-only"
+              />
+              <span className="flex min-h-11 items-center justify-center rounded-md px-2 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground peer-checked:bg-card peer-checked:text-primary peer-checked:shadow-sm peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:-outline-offset-2 peer-focus-visible:outline-ring">
+                <span className="whitespace-nowrap tabular-nums">
+                  {label} ({count})
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {!showStatusFilter && (
         <h2 className="text-base font-semibold text-foreground">
           People ({people.length})
         </h2>
-      ) : null}
+      )}
+      {showingArchived && (
+        <InfoCallout>Archived participants stay in your trip history.</InfoCallout>
+      )}
       <div className="grid grid-cols-1 gap-3">
-        {sortedPeople.map((person, index) => (
-          <Card
-            key={person.id}
-            className="motion-list-enter motion-removable flex flex-wrap items-center justify-between gap-3 p-4"
-            data-removing={removingPersonId === person.id ? "true" : "false"}
-            style={{ animationDelay: `${Math.min(index, 5) * 40}ms` }}
-          >
-            <ParticipantIdentity person={person} size="md" className="gap-3" />
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-              {onEditPerson ? (
-                <Button
-                  type="button"
-                  onClick={() => onEditPerson(person)}
-                  variant="secondary"
-                  size="sm"
-                  className="gap-1.5"
-                >
-                  <IconEdit className="h-5 w-5 shrink-0" />
-                  Edit
-                </Button>
-              ) : null}
-              {!person.archived && !participantIdsWithActivity?.has(person.id) && (
-                <Button
-                  type="button"
-                  onClick={() => setDeleteTarget(person)}
-                  variant="deleteOutline"
-                  size="sm"
-                  className="gap-1.5"
-                  aria-label={`Delete ${person.name}`}
-                >
-                  <IconBin className="size-5" aria-hidden />
-                  Delete
-                </Button>
-              )}
-            </div>
-            {person.archived && (
-              <div className="min-w-0 basis-full">
-                <InfoCallout>
-                  <strong className="font-semibold">Archived.</strong> Hidden from new bills. Past activity stays.
-                </InfoCallout>
-              </div>
-            )}
-          </Card>
-        ))}
-        {people.length === 0 && (
+        {visiblePeople.map(renderPerson)}
+        {visiblePeople.length === 0 && (showStatusFilter || people.length === 0) && (
           <div className="col-span-full py-10 text-center text-muted-foreground">
-            {emptyStateText}
+            {people.length === 0 ? emptyStateText : "No active participants."}
           </div>
         )}
       </div>
 
-      <ConfirmBottomSheet
-        open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        visual="delete"
-        confirmVariant="destructive"
-        title={`Delete ${deleteTarget?.name}?`}
-        description="This person has no bill or payment activity. Deleting them removes them from the participant list."
-        confirmLabel="Delete"
-        onConfirm={async () => {
-          if (deleteTarget) {
-            await removePersonWithMotion(deleteTarget);
-          }
-        }}
-      />
+      {!showStatusFilter && hasArchivedPeople && (
+        <details className="group rounded-lg border border-border bg-card open:bg-muted">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <span>Archived ({archivedPeople.length})</span>
+            <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden />
+          </summary>
+          <div className="grid grid-cols-1 gap-3 border-t border-border p-3">
+            {archivedPeople.map(renderPerson)}
+          </div>
+        </details>
+      )}
+
+      {deleteTarget && (
+        activity && (activity.billCount > 0 || activity.paymentCount > 0) ? (
+          <ParticipantRemovalSheet
+            name={deleteTarget.name}
+            activity={activity}
+            archiving={archivingPersonId === deleteTarget.id}
+            onClose={() => setDeleteTargetId(null)}
+            onArchive={onSetArchived ? () => void changeArchiveStatus(deleteTarget) : undefined}
+            onReview={onReviewParticipantEntries ? () => {
+              setDeleteTargetId(null);
+              onReviewParticipantEntries(deleteTarget.id);
+            } : undefined}
+          />
+        ) : (
+          <ConfirmBottomSheet
+            open
+            onOpenChange={(open) => { if (!open) setDeleteTargetId(null); }}
+            visual="delete"
+            title={`Delete ${deleteTarget.name}?`}
+            description="This person has no linked bills or payments."
+            confirmLabel="Delete"
+            onConfirm={() => removePersonWithMotion(deleteTarget)}
+          />
+        )
+      )}
     </div>
   );
 }
@@ -183,7 +282,9 @@ export default function ParticipantsManager({
   people,
   onAddPerson,
   onRemovePerson,
-  participantIdsWithActivity,
+  onSetArchived,
+  getParticipantActivity,
+  onReviewParticipantEntries,
   onEditPerson,
   notifyOnAdd = true,
   emptyStateText = "No participants added yet. Add someone to get started!",
@@ -219,10 +320,12 @@ export default function ParticipantsManager({
       <ParticipantRoster
         people={people}
         onRemovePerson={onRemovePerson}
-        participantIdsWithActivity={participantIdsWithActivity}
+        onSetArchived={onSetArchived}
+        getParticipantActivity={getParticipantActivity}
+        onReviewParticipantEntries={onReviewParticipantEntries}
         onEditPerson={onEditPerson}
         emptyStateText={emptyStateText}
-        showListHeading={false}
+        showStatusFilter
       />
     );
   }
@@ -263,7 +366,6 @@ export default function ParticipantsManager({
           onRemovePerson={onRemovePerson}
           onEditPerson={onEditPerson}
           emptyStateText={emptyStateText}
-          showListHeading
         />
       ) : null}
     </div>

@@ -3,15 +3,13 @@ import { format } from "date-fns";
 import { ArrowRight, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ConfirmBottomSheet } from "@/components/ConfirmBottomSheet";
+import { SettlementPaymentSheet } from "@/components/SettlementPaymentSheet";
 import { IconSettleCheck } from "@/components/icons/settle-check-icon";
 import { IconWarningTriangle } from "@/components/icons/more-action-icons";
 import { BillItem, Person } from "@/types";
 import { toast } from "@/lib/app-toast";
-import { type IndividualSettlement, TripAmountPrecisionError } from "@/services/database";
-import { amountInMinorUnits, formatCurrencyAmount, getCurrencyFractionDigits } from "@/lib/format-amount";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import type { IndividualSettlement } from "@/services/database";
+import { formatCurrencyAmount } from "@/lib/format-amount";
 import { InfoCallout } from "@/components/ui/info-callout";
 import { BalanceChangedError, type PaymentRequest } from "@/hooks/use-trip-workspace";
 import { REMOVED_PARTICIPANT_LABEL } from "@/lib/participant-avatar";
@@ -56,8 +54,6 @@ export default function BillSummary({
 }: BillSummaryProps) {
   const [settlingItems, setSettlingItems] = useState<Set<string>>(new Set());
   const [settlementToConfirm, setSettlementToConfirm] = useState<Omit<PaymentRequest, "amount"> | null>(null);
-  const [paymentAmount, setPaymentAmount] = useState("");
-  const [paymentError, setPaymentError] = useState("");
   const tripCurrencies = useMemo(
     () => getTripCurrencies(billItems, settlements),
     [billItems, settlements],
@@ -102,7 +98,7 @@ export default function BillSummary({
     onDebtSplitsChange?.(hasDebts);
   }, [billItems.length, debtsByPersonPair.length, onDebtSplitsChange]);
 
-  const getPersonById = (id: string) => {
+  const getPersonById = (id?: string) => {
     return people.find(p => p.id === id);
   };
   const handleShareSettlementRequest = async (
@@ -158,11 +154,6 @@ export default function BillSummary({
     } catch (error) {
       if (error instanceof BalanceChangedError) {
         toast.error(error.message, { id: settleKey });
-        setSettlementToConfirm(null);
-      } else {
-        setPaymentError(error instanceof TripAmountPrecisionError
-          ? error.message
-          : "Couldn’t record the payment. Please try again.");
       }
       throw error;
     } finally {
@@ -229,6 +220,14 @@ export default function BillSummary({
             ? { "aria-labelledby": "summary-pending-heading" }
             : {})}
         >
+          <img
+            src={`${import.meta.env.BASE_URL}illustrations/summary-payment.webp`}
+            alt=""
+            width={720}
+            height={278}
+            className="mx-auto block h-auto w-[240px] max-w-full object-contain"
+            decoding="async"
+          />
           {settlements.length > 0 ? (
             <SectionHeading id="summary-pending-heading">
               Pending
@@ -302,8 +301,6 @@ export default function BillSummary({
                               </Button>
                               <Button
                                 onClick={() => {
-                                  setPaymentAmount(String(amount.amount));
-                                  setPaymentError("");
                                   setSettlementToConfirm({
                                     requestId: crypto.randomUUID(),
                                     fromPersonId: split.fromPerson,
@@ -405,55 +402,12 @@ export default function BillSummary({
         </section>
       ) : null}
 
-      <ConfirmBottomSheet
-        open={settlementToConfirm !== null}
-        onOpenChange={(open) => {
-          if (!open) setSettlementToConfirm(null);
-        }}
-        title="Mark as paid?"
-        description={settlementToConfirm ? (
-          <div className="space-y-4">
-            <InfoCallout>
-              {getPersonById(settlementToConfirm.fromPersonId)?.name ?? REMOVED_PARTICIPANT_LABEL} owes{" "}
-              {getPersonById(settlementToConfirm.toPersonId)?.name ?? REMOVED_PARTICIPANT_LABEL}{" "}
-              <strong className="font-semibold">
-                {getCurrencyByValue(settlementToConfirm.currency)?.iso ?? settlementToConfirm.currency}{" "}
-                {formatCurrencyAmount(settlementToConfirm.displayedBalance, settlementToConfirm.currency)}
-              </strong>.
-            </InfoCallout>
-            <div className="space-y-2">
-              <Label htmlFor="record-payment-amount">Amount paid</Label>
-              <Input
-                id="record-payment-amount"
-                inputMode="decimal"
-                value={paymentAmount}
-                onChange={(event) => {
-                  setPaymentAmount(event.target.value);
-                  setPaymentError("");
-                }}
-                aria-invalid={Boolean(paymentError)}
-                aria-describedby="payment-amount-hint"
-              />
-              <p id="payment-amount-hint" className="text-sm">
-                {paymentError ? <span role="alert" className="text-destructive-action">{paymentError}</span>
-                  : "Enter the amount received. Any remaining balance stays pending."}
-              </p>
-            </div>
-          </div>
-        ) : null}
-        confirmLabel="Paid"
-        confirmVariant="default"
-        onConfirm={async () => {
-          if (!settlementToConfirm) return;
-          const digits = getCurrencyFractionDigits(settlementToConfirm.currency);
-          const units = amountInMinorUnits(paymentAmount, digits);
-          const amount = (units ?? 0) / 10 ** digits;
-          if (amount <= 0 || amount > settlementToConfirm.displayedBalance) {
-            setPaymentError("Enter a valid amount greater than zero and no more than the balance.");
-            throw new Error("Invalid payment amount");
-          }
-          await handleIndividualSettle({ ...settlementToConfirm, amount });
-        }}
+      <SettlementPaymentSheet
+        payment={settlementToConfirm}
+        payerName={getPersonById(settlementToConfirm?.fromPersonId)?.name ?? REMOVED_PARTICIPANT_LABEL}
+        recipientName={getPersonById(settlementToConfirm?.toPersonId)?.name ?? REMOVED_PARTICIPANT_LABEL}
+        onClose={() => setSettlementToConfirm(null)}
+        onConfirm={handleIndividualSettle}
       />
     </div>
   );

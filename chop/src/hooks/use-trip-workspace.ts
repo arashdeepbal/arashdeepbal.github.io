@@ -11,7 +11,9 @@ import {
   removeSettlement as undoPayment,
   saveBill,
   savePeople,
+  setParticipantArchived,
   TripNotFoundError,
+  updateEvent,
   updateEventCurrencyConversion,
   type TripSnapshot,
 } from "@/services/database";
@@ -38,13 +40,16 @@ export class BalanceChangedError extends Error {
 const EMPTY_PEOPLE: TripSnapshot["people"] = [];
 const EMPTY_BILLS: TripSnapshot["billItems"] = [];
 const EMPTY_PAYMENTS: TripSnapshot["settlements"] = [];
+const TRIP_REFRESH_INTERVAL_MS = 60_000;
 
 export function useTripWorkspace(eventId: string | undefined) {
   const [state, setState] = useState<{ id: string; trip: TripSnapshot }>();
   const [loadStatus, setLoadStatus] = useState<TripLoadStatus>("loading");
   const [loadError, setLoadError] = useState<TripLoadError>(null);
   const requestVersion = useRef(0);
+  const tripActivity = useRef<{ pendingWrites: number; refresh?: symbol }>({ pendingWrites: 0 });
   const snapshot = state?.id === eventId ? state?.trip : undefined;
+  const hasSnapshot = Boolean(snapshot);
 
   const requireEventId = () => {
     if (!eventId) throw new TripNotFoundError();
@@ -53,6 +58,7 @@ export function useTripWorkspace(eventId: string | undefined) {
 
   const loadTrip = useCallback(async () => {
     const generation = ++requestVersion.current;
+    tripActivity.current = { pendingWrites: 0 };
     setLoadStatus("loading");
     setLoadError(null);
     try {
@@ -76,28 +82,49 @@ export function useTripWorkspace(eventId: string | undefined) {
   }, [loadTrip]);
 
   const refresh = useCallback(async () => {
-    if (!eventId) return;
+    const activity = tripActivity.current;
+    if (!eventId || activity.pendingWrites || activity.refresh) return;
     const generation = requestVersion.current;
+    const request = Symbol();
+    activity.refresh = request;
     try {
       const trip = await getTripSnapshot(eventId);
-      if (requestVersion.current === generation) setState({ id: eventId, trip });
+      if (requestVersion.current !== generation || activity.refresh !== request) return;
+      setState((current) => current?.id === eventId ? { id: eventId, trip } : current);
     } catch {
       // A transient refresh failure leaves the current view usable.
+    } finally {
+      if (activity.refresh === request) activity.refresh = undefined;
     }
   }, [eventId]);
 
   useEffect(() => {
-    if (loadStatus !== "ready") return;
-    const refreshOnResume = () => {
+    if (loadStatus !== "ready" || !hasSnapshot) return;
+    const refreshWhileVisible = () => {
       if (document.visibilityState === "visible") void refresh();
     };
-    document.addEventListener("visibilitychange", refreshOnResume);
-    window.addEventListener("focus", refreshOnResume);
+    const timer = window.setInterval(refreshWhileVisible, TRIP_REFRESH_INTERVAL_MS);
+    document.addEventListener("visibilitychange", refreshWhileVisible);
+    window.addEventListener("focus", refreshWhileVisible);
     return () => {
-      document.removeEventListener("visibilitychange", refreshOnResume);
-      window.removeEventListener("focus", refreshOnResume);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshWhileVisible);
+      window.removeEventListener("focus", refreshWhileVisible);
     };
-  }, [loadStatus, refresh]);
+  }, [loadStatus, refresh, hasSnapshot]);
+
+  const writeTrip = async <T,>(write: () => Promise<T>): Promise<T> => {
+    const activity = tripActivity.current;
+    const generation = requestVersion.current;
+    activity.pendingWrites++;
+    activity.refresh = undefined;
+    try {
+      return await write();
+    } finally {
+      activity.pendingWrites--;
+      if (!activity.pendingWrites && requestVersion.current === generation) void refresh();
+    }
+  };
 
   const updateSnapshot = (update: (trip: TripSnapshot) => TripSnapshot) => {
     setState((current) => current?.id === eventId && current
@@ -105,34 +132,41 @@ export function useTripWorkspace(eventId: string | undefined) {
       : current);
   };
 
-  const addPerson = async (person: Person) => {
+  const addPerson = (person: Person) => writeTrip(async () => {
     await savePeople(requireEventId(), [person], true);
     updateSnapshot((trip) => ({
       ...trip,
       people: trip.people.some((entry) => entry.id === person.id) ? trip.people : [...trip.people, person],
     }));
-    void refresh();
-  };
+  });
 
-  const saveInitialParticipants = async (people: Person[]) => {
+  const saveInitialParticipants = (people: Person[]) => writeTrip(async () => {
     await savePeople(requireEventId(), people, true);
     updateSnapshot((trip) => ({
       ...trip,
       people: [...trip.people, ...people.filter((person) => !trip.people.some((entry) => entry.id === person.id))],
     }));
-    void refresh();
-  };
+  });
 
-  const removePerson = async (personId: string) => {
+  const removePerson = (personId: string) => writeTrip(async () => {
     await deleteParticipant(requireEventId(), personId);
     updateSnapshot((trip) => ({
       ...trip,
       people: trip.people.filter((person) => person.id !== personId),
     }));
-    void refresh();
-  };
+  });
 
-  const updatePerson = async (person: Person) => {
+  const setPersonArchived = (personId: string, archived: boolean) => writeTrip(async () => {
+    const generation = requestVersion.current;
+    await setParticipantArchived(requireEventId(), personId, archived);
+    if (requestVersion.current !== generation) return;
+    updateSnapshot((trip) => ({
+      ...trip,
+      people: trip.people.map((person) => person.id === personId ? { ...person, archived } : person),
+    }));
+  });
+
+  const updatePerson = (person: Person) => writeTrip(async () => {
     await savePeople(requireEventId(), [person], false);
     updateSnapshot((trip) => ({
       ...trip,
@@ -140,43 +174,29 @@ export function useTripWorkspace(eventId: string | undefined) {
         ? { ...entry, name: person.name, avatarSeed: person.avatarSeed }
         : entry),
     }));
-    void refresh();
-  };
+  });
 
-  const persistBill = async (item: BillItem, editing: boolean) => {
-    try {
-      const saved = await saveBill(requireEventId(), item, editing);
-      updateSnapshot((trip) => ({
-        ...trip,
-        billItems: trip.billItems.some((bill) => bill.id === saved.id)
-          ? trip.billItems.map((bill) => bill.id === saved.id ? saved : bill)
-          : [...trip.billItems, saved],
-      }));
-      void refresh();
-    } catch (error) {
-      if (isConflict(error)) void refresh();
-      throw error;
-    }
-  };
+  const persistBill = (item: BillItem, editing: boolean) => writeTrip(async () => {
+    const saved = await saveBill(requireEventId(), item, editing);
+    updateSnapshot((trip) => ({
+      ...trip,
+      billItems: trip.billItems.some((bill) => bill.id === saved.id)
+        ? trip.billItems.map((bill) => bill.id === saved.id ? saved : bill)
+        : [...trip.billItems, saved],
+    }));
+  });
 
-  const removeBill = async (billId: string) => {
+  const removeBill = (billId: string) => writeTrip(async () => {
     await deleteBillItem(requireEventId(), billId);
     updateSnapshot((trip) => ({ ...trip, billItems: trip.billItems.filter((bill) => bill.id !== billId) }));
-    void refresh();
-  };
+  });
 
-  const updateCurrencyConversion = async (settings: CurrencyConversionSettings | null) => {
-    try {
-      await updateEventCurrencyConversion(requireEventId(), settings);
-      updateSnapshot((trip) => ({ ...trip, currencyConversion: settings }));
-      void refresh();
-    } catch (error) {
-      if (isConflict(error)) void refresh();
-      throw error;
-    }
-  };
+  const updateCurrencyConversion = (settings: CurrencyConversionSettings | null) => writeTrip(async () => {
+    await updateEventCurrencyConversion(requireEventId(), settings);
+    updateSnapshot((trip) => ({ ...trip, currencyConversion: settings }));
+  });
 
-  const settleDebt = async (payment: PaymentRequest) => {
+  const settleDebt = (payment: PaymentRequest) => writeTrip(async () => {
     const id = requireEventId();
     const generation = requestVersion.current;
     const latest = await getTripSnapshot(id);
@@ -195,35 +215,33 @@ export function useTripWorkspace(eventId: string | undefined) {
         ...trip,
         settlements: trip.settlements.some((entry) => entry.id === saved.id) ? trip.settlements : [...trip.settlements, saved],
       }));
-      void refresh();
       return saved;
     } catch (error) {
-      if (isConflict(error)) {
-        void refresh();
-        throw new BalanceChangedError();
-      }
+      if (isConflict(error)) throw new BalanceChangedError();
       throw error;
     }
-  };
+  });
 
-  const removeSettlement = async (settlementId: string) => {
+  const removeSettlement = (settlementId: string) => writeTrip(async () => {
     await undoPayment(requireEventId(), settlementId);
     updateSnapshot((trip) => ({
       ...trip,
       settlements: trip.settlements.filter((payment) => payment.id !== settlementId),
     }));
-    void refresh();
-  };
+  });
+
+  const renameTrip = (name: string) => writeTrip(async () => {
+    await updateEvent(requireEventId(), name);
+    updateSnapshot((trip) => ({ ...trip, name }));
+  });
 
   return {
     people: snapshot?.people ?? EMPTY_PEOPLE,
+    participantArchiveAvailable: snapshot?.participantArchiveAvailable ?? false,
     billItems: snapshot?.billItems ?? EMPTY_BILLS,
     settlements: snapshot?.settlements ?? EMPTY_PAYMENTS,
     eventName: snapshot?.name ?? "",
-    setEventName: (name: string) => {
-      updateSnapshot((trip) => ({ ...trip, name }));
-      void refresh();
-    },
+    renameTrip,
     currencyConversion: snapshot?.currencyConversion ?? null,
     loadStatus,
     loadError,
@@ -231,6 +249,7 @@ export function useTripWorkspace(eventId: string | undefined) {
     addPerson,
     saveInitialParticipants,
     removePerson,
+    setPersonArchived,
     updatePerson,
     addBill: (item: BillItem) => persistBill(item, false),
     updateBill: (item: BillItem) => persistBill(item, true),

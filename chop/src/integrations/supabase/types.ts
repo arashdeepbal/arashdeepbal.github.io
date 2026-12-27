@@ -179,6 +179,7 @@ export type Database = {
       }
       participants: {
         Row: {
+          archived_at: string | null
           avatar_seed: string
           created_at: string
           event_id: string
@@ -186,6 +187,7 @@ export type Database = {
           name: string
         }
         Insert: {
+          archived_at?: string | null
           avatar_seed: string
           created_at?: string
           event_id: string
@@ -193,6 +195,7 @@ export type Database = {
           name: string
         }
         Update: {
+          archived_at?: string | null
           avatar_seed?: string
           created_at?: string
           event_id?: string

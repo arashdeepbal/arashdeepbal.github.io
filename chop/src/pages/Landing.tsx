@@ -19,7 +19,7 @@ import {
   readRecentTrips,
   type RecentTrip,
 } from "@/lib/recent-trips";
-import { readTripCode } from "@/lib/share-trip";
+import { isTripCode, readTripCode } from "@/lib/share-trip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { waitForMotion } from "@/lib/motion";
 
@@ -148,7 +148,7 @@ export default function Landing() {
                             {trip.name}
                           </span>
                           <span className="mt-0.5 block text-sm tabular-nums text-muted-foreground">
-                            Open trip
+                            {isTripCode(trip.id) ? `Code: ${trip.id}` : "Open trip"}
                           </span>
                         </button>
                         <Button
